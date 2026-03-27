@@ -1,7 +1,8 @@
+require('dotenv').config();
 const { Pool } = require('pg');
 
 const pool = new Pool({
-    connectionString: 'postgresql://postgres.your-tenant-id:ETISXXlWzudeqcbs3VIe6KRMiQkBPBPfG8fddoTWp1c@72.61.227.244:6543/postgres?sslmode=disable&pgbouncer=true'
+    connectionString: process.env.DATABASE_URL
 });
 
 async function main() {

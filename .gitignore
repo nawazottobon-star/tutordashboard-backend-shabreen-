@@ -5,3 +5,9 @@ dist/
 build/
 *.log
 .DS_Store
+
+# Sensitive scripts and data
+maintenance/
+data_dumps/
+*.cjs
+cold_call_backup_ORIGINAL.json
