@@ -1,5 +1,5 @@
-﻿import { prisma } from "./prisma.js";
-import { verifyPassword } from "../shared/utils/password.js";
+import { prisma } from "./prisma.js";
+import { hashPassword, verifyPassword } from "../shared/utils/password.js";
 import { createSession } from "./sessionService.js";
 import { exchangeCodeForTokens, verifyGoogleIdToken } from "./googleOAuth.js";
 import { findOrCreateUserFromGoogle } from "./userService.js";
@@ -66,4 +66,48 @@ export async function processGoogleIdToken(idToken: string) {
     const tokens = await createSession(user.userId, user.role);
 
     return { profile, user, tokens };
+}
+
+export async function setTutorPasswordWithToken(token: string, newPassword: string) {
+    if (!token || !newPassword) {
+        return { status: 400, message: "Token and new password are required" };
+    }
+
+    // Find tutor by reset token
+    const tutor = await prisma.tutor.findFirst({
+        where: { reset_token: token },
+        select: { tutor_id: true, reset_token_expiry: true, email: true }
+    });
+
+    if (!tutor) {
+        return { status: 400, message: "Invalid token" };
+    }
+
+    // Check expiry
+    if (tutor.reset_token_expiry && tutor.reset_token_expiry < new Date()) {
+        return { status: 400, message: "Token expired" };
+    }
+
+    // Hash the new password
+    const hashedPassword = await hashPassword(newPassword);
+
+    // Update the tutor profile
+    await prisma.tutor.update({
+        where: { tutor_id: tutor.tutor_id },
+        data: {
+            password_hash: hashedPassword,
+            reset_token: null,
+            reset_token_expiry: null
+        }
+    });
+
+    // Also update the users table so the login system (which uses the users table) stays in sync
+    await prisma.user.update({
+        where: { email: tutor.email },
+        data: {
+            passwordHash: hashedPassword
+        }
+    });
+
+    return { status: 200, message: "Password set successfully" };
 }

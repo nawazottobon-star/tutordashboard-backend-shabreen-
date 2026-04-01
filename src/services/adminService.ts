@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import { prisma } from "./prisma.js";
 import { hashPassword } from "../shared/utils/password.js";
 import { sendEmail } from "./emailService.js";
+import { generateResetToken } from "../shared/utils/token.js";
 
 function slugify(value: string, fallback: string): string {
     const slug = value
@@ -39,6 +40,10 @@ export async function approveTutorApplication(applicationId: string) {
     const fullName = application.fullName.trim();
     const tempPassword = generateTempPassword();
     const hashedPassword = await hashPassword(tempPassword);
+
+    // Prepare reset token in parallel (future use)
+    const { token: resetToken, expiry: resetExpiry } = generateResetToken();
+    const resetLink = `http://localhost:3000/set-password?token=${resetToken}`;
 
     console.log(`[AdminService] Processing approval for ${email}`);
 
@@ -106,6 +111,20 @@ export async function approveTutorApplication(applicationId: string) {
     const tutorId = tutorResult[0]?.tutor_id;
     if (!tutorId) {
       return { status: 500, message: "Tutor profile verification failed" };
+    }
+
+    // Persist reset token for subsequent dashboard access
+    try {
+      console.log(`[AdminService] Storing reset token for tutor ${tutorId}`);
+      await prisma.$executeRaw`
+        UPDATE "tutors" 
+        SET "reset_token" = ${resetToken}, 
+            "reset_token_expiry" = ${resetExpiry} 
+        WHERE "tutor_id" = ${tutorId}::uuid
+      `;
+    } catch (err: any) {
+      console.error("[AdminService] Reset token update failed:", err.message || err);
+      // We log but don't fail, as the core profile is already solid
     }
 
     // Create a starter course
@@ -181,7 +200,8 @@ You can now log in to the Tutor Console and start building your course.
 Log in here: https://ottolearn.ai/tutor/login
 Your temporary password: ${tempPassword}
 
-Please change your password after your first login.
+Alternatively, you can set your permanent password using the link below (valid for 15 minutes):
+${resetLink}
 
 Best regards,
 The Ottolearn Team`,
@@ -190,11 +210,18 @@ The Ottolearn Team`,
                     <h2>Welcome to Ottolearn, ${fullName}!</h2>
                     <p>Congratulations! Your tutor application has been approved.</p>
                     <p>You can now log in to the Tutor Console and start building your course.</p>
+                    
                     <div style="background: #FFF5EC; padding: 20px; border-radius: 12px; margin: 20px 0; border: 1px solid #FFC48C;">
                         <p style="margin: 0;"><strong>Log in:</strong> <a href="https://ottolearn.ai/tutor/login" style="color: #B24531;">ottolearn.ai/tutor/login</a></p>
                         <p style="margin: 10px 0 0 0;"><strong>Temporary Password:</strong> <code style="background: #fff; padding: 2px 6px; border-radius: 4px;">${tempPassword}</code></p>
                     </div>
-                    <p>Please change your password after your first login.</p>
+
+                    <p>For security, we recommend setting your permanent password using the link below:</p>
+                    <div style="margin: 20px 0;">
+                        <a href="${resetLink}" style="display: inline-block; padding: 12px 24px; background-color: #B24531; color: #ffffff; text-decoration: none; border-radius: 8px; font-weight: bold;">Set Your Password →</a>
+                        <p style="font-size: 12px; color: #666; margin-top: 8px;">This link expires in 15 minutes.</p>
+                    </div>
+
                     <p>Best regards,<br/>The Ottolearn Team</p>
                 </div>
             `

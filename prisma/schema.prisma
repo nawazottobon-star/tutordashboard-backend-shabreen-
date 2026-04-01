@@ -404,10 +404,15 @@ model TutorApplication {
 model Tutor {
   tutorId     String         @id @default(dbgenerated("gen_random_uuid()")) @map("tutor_id") @db.Uuid
   userId      String         @unique @map("user_id") @db.Uuid
+  email       String         @map("email")
+  password    String         @map("password")
   displayName String         @map("display_name")
   bio         String?        @map("bio")
   createdAt   DateTime       @default(now()) @map("created_at")
   updatedAt   DateTime       @updatedAt @map("updated_at")
+  resetToken  String?        @map("reset_token")
+  resetTokenExpiry DateTime?   @map("reset_token_expiry")
+  passwordHash     String?     @map("password_hash")
   user        User           @relation(fields: [userId], references: [userId], onDelete: Cascade)
   workshops   Workshop[]
   courses     CourseTutor[]

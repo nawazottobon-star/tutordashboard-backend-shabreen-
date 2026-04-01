@@ -4,7 +4,7 @@ import { generateGoogleAuthUrl } from "../services/googleOAuth.js";
 import { deleteSessionByRefreshToken, renewSessionTokens } from "../services/sessionService.js";
 import { createOauthStateCookie, readOauthStateCookie, clearOauthStateCookie } from "../shared/utils/oauthState.js";
 import { env } from "../config/env.js";
-import { loginWithPassword, processGoogleCodeExchange, processGoogleIdToken } from "../services/authService.js";
+import { loginWithPassword, processGoogleCodeExchange, processGoogleIdToken, setTutorPasswordWithToken } from "../services/authService.js";
 
 export const authRouter = express.Router();
 
@@ -194,6 +194,19 @@ authRouter.post(
       });
     } catch (error) {
       res.status(401).json({ message: error instanceof Error ? error.message : "Invalid refresh token" });
+    }
+  }),
+);
+
+authRouter.post(
+  "/tutor-set-password",
+  asyncHandler(async (req, res) => {
+    const { token, newPassword } = req.body ?? {};
+    const result = await setTutorPasswordWithToken(token, newPassword);
+    if (result.status === 200) {
+      res.status(200).json({ message: result.message });
+    } else {
+      res.status(result.status).json({ message: result.message });
     }
   }),
 );

@@ -1,4 +1,4 @@
-﻿import { prisma } from "./prisma.js";
+import { prisma } from "./prisma.js";
 import { verifyPassword } from "../shared/utils/password.js";
 import { createSession } from "./sessionService.js";
 
