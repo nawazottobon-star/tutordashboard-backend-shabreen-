@@ -5,17 +5,14 @@ FROM node:20-alpine AS deps
 
 WORKDIR /app
 
-# Install build dependencies for native modules
-# - libc6-compat: for glibc compatibility
-# - python3, make, g++: for node-gyp (native modules like pdf-parse)
+# Install build tools for native modules
 RUN apk add --no-cache libc6-compat python3 make g++
 
 # Copy package files
 COPY package.json package-lock.json ./
 
-# Install all dependencies (including devDependencies for build)
-# Using npm install as fallback in case package-lock.json is out of sync
-RUN npm ci || npm install
+# Install all dependencies (including dev)
+RUN npm ci
 
 # ============================================
 # Stage 2: Build the application
@@ -24,14 +21,11 @@ FROM node:20-alpine AS builder
 
 WORKDIR /app
 
-# Copy dependencies from deps stage
+# Copy node_modules from deps
 COPY --from=deps /app/node_modules ./node_modules
 
-# Copy source code and config files
-COPY package.json package-lock.json ./
-COPY tsconfig.json tsconfig.build.json ./
-COPY src ./src
-COPY prisma ./prisma
+# Copy source
+COPY . .
 
 # Generate Prisma client
 RUN npx prisma generate
@@ -46,48 +40,46 @@ FROM node:20-alpine AS runner
 
 WORKDIR /app
 
-# Set production environment
 ENV NODE_ENV=production
 
-# Install runtime dependencies
-# - libc6-compat: for glibc compatibility
-# - openssl: required by Prisma
-RUN apk add --no-cache libc6-compat openssl
+# Install runtime deps (add wget for healthcheck)
+RUN apk add --no-cache libc6-compat openssl wget
 
-# Create non-root user for security
+# Create non-root user
 RUN addgroup --system --gid 1001 nodejs && \
     adduser --system --uid 1001 appuser
 
 # Copy package files
 COPY package.json package-lock.json ./
 
-# Install ONLY production dependencies
-RUN (npm ci --omit=dev || npm install --omit=dev) && \
-    npm cache clean --force
+# Install ONLY production deps
+RUN npm ci --omit=dev && npm cache clean --force
 
-# Copy Prisma schema and entrypoint script
+# Copy Prisma schema (needed at runtime sometimes)
 COPY prisma ./prisma
+
+# Copy built app
+COPY --from=builder /app/dist ./dist
+
+# Copy Prisma generated client (IMPORTANT)
+COPY --from=builder /app/node_modules/.prisma ./node_modules/.prisma
+COPY --from=builder /app/node_modules/@prisma ./node_modules/@prisma
+
+# Copy entrypoint
 COPY docker-entrypoint.sh ./
 RUN chmod +x docker-entrypoint.sh
 
-# Copy built application from builder stage
-COPY --from=builder /app/dist ./dist
-
-# Change ownership to non-root user
+# Fix permissions
 RUN chown -R appuser:nodejs /app
 
-# Switch to non-root user
 USER appuser
 
-# Expose the application port
 EXPOSE 6720
 
-# Health check
+# Healthcheck (now works because wget is installed)
 HEALTHCHECK --interval=30s --timeout=10s --start-period=5s --retries=3 \
-    CMD wget --no-verbose --tries=1 --spider http://localhost:6720/health || exit 1
+  CMD wget --no-verbose --tries=1 --spider http://localhost:6720/health || exit 1
 
-# Use entrypoint script for safety (Prisma generation, etc.)
 ENTRYPOINT ["./docker-entrypoint.sh"]
 
-# Start the application using compiled JS for better performance
 CMD ["node", "dist/server.js"]
