@@ -1,7 +1,7 @@
 // Quick health check for the backend server
 import http from 'http';
 
-const PORT = process.env.PORT || 4000;
+const PORT = process.env.PORT || 6720;
 
 console.log(`\n🔍 Checking if backend server is running on port ${PORT}...\n`);
 

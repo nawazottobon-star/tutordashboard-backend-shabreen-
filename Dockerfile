@@ -80,11 +80,11 @@ RUN chown -R appuser:nodejs /app
 USER appuser
 
 # Expose the application port
-EXPOSE 4000
+EXPOSE 6720
 
 # Health check
 HEALTHCHECK --interval=30s --timeout=10s --start-period=5s --retries=3 \
-    CMD wget --no-verbose --tries=1 --spider http://localhost:4000/health || exit 1
+    CMD wget --no-verbose --tries=1 --spider http://localhost:6720/health || exit 1
 
 # Use entrypoint script for safety (Prisma generation, etc.)
 ENTRYPOINT ["./docker-entrypoint.sh"]
