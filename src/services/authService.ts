@@ -75,8 +75,8 @@ export async function setTutorPasswordWithToken(token: string, newPassword: stri
 
     // Find tutor by reset token
     const tutor = await prisma.tutor.findFirst({
-        where: { reset_token: token },
-        select: { tutor_id: true, reset_token_expiry: true, email: true }
+        where: { resetToken: token },
+        select: { tutorId: true, resetTokenExpiry: true, email: true }
     });
 
     if (!tutor) {
@@ -84,7 +84,7 @@ export async function setTutorPasswordWithToken(token: string, newPassword: stri
     }
 
     // Check expiry
-    if (tutor.reset_token_expiry && tutor.reset_token_expiry < new Date()) {
+    if (tutor.resetTokenExpiry && tutor.resetTokenExpiry < new Date()) {
         return { status: 400, message: "Token expired" };
     }
 
@@ -93,11 +93,11 @@ export async function setTutorPasswordWithToken(token: string, newPassword: stri
 
     // Update the tutor profile
     await prisma.tutor.update({
-        where: { tutor_id: tutor.tutor_id },
+        where: { tutorId: tutor.tutorId },
         data: {
-            password_hash: hashedPassword,
-            reset_token: null,
-            reset_token_expiry: null
+            passwordHash: hashedPassword,
+            resetToken: null,
+            resetTokenExpiry: null
         }
     });
 
