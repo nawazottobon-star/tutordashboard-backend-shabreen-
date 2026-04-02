@@ -140,6 +140,106 @@ tutorsRouter.get(
 );
 
 tutorsRouter.get(
+  "/:courseId/registrations",
+  requireAuth,
+  requireTutor,
+  asyncHandler(async (req, res) => {
+    const auth = (req as AuthenticatedRequest).auth;
+    const { courseId } = req.params;
+    if (!auth) {
+      res.status(401).json({ message: "Unauthorized" });
+      return;
+    }
+
+    const allowed = await isTutorForCourse(auth.userId, courseId);
+    if (!allowed) {
+      res.status(403).json({ message: "Tutor is not assigned to this course" });
+      return;
+    }
+
+    const programType = typeof req.query.programType === "string" ? req.query.programType : "cohort";
+    const offeringId = typeof req.query.offeringId === "string" ? req.query.offeringId : undefined;
+
+    const offerings = await prisma.courseOffering.findMany({
+      where: {
+        courseId,
+        programType,
+      },
+      select: {
+        offeringId: true,
+        title: true,
+        programType: true,
+        isActive: true,
+      },
+      orderBy: { createdAt: "desc" },
+    });
+
+    if (offerings.length === 0) {
+      res.status(200).json({ offerings: [], registrations: [] });
+      return;
+    }
+
+    if (offeringId && !offerings.some((offering) => offering.offeringId === offeringId)) {
+      res.status(404).json({ message: "Offering not found" });
+      return;
+    }
+
+    const offeringIds = offeringId ? [offeringId] : offerings.map((offering) => offering.offeringId);
+    const registrations = await prisma.registration.findMany({
+      where: {
+        offeringId: { in: offeringIds },
+      },
+      orderBy: { createdAt: "desc" },
+    });
+
+    res.status(200).json({ offerings, registrations });
+  }),
+);
+
+tutorsRouter.patch(
+  "/:courseId/registrations/:regId",
+  requireAuth,
+  requireTutor,
+  asyncHandler(async (req, res) => {
+    const auth = (req as AuthenticatedRequest).auth;
+    const { courseId, regId } = req.params;
+    const { status } = req.body;
+    if (!auth) {
+      res.status(401).json({ message: "Unauthorized" });
+      return;
+    }
+
+    const allowed = await isTutorForCourse(auth.userId, courseId);
+    if (!allowed) {
+      res.status(403).json({ message: "Tutor is not assigned to this course" });
+      return;
+    }
+
+    if (status !== "approved" && status !== "rejected") {
+      res.status(400).json({ message: "Invalid status" });
+      return;
+    }
+
+    const registration = await prisma.registration.findUnique({
+      where: { registrationId: regId },
+      include: { offering: true },
+    });
+
+    if (!registration || registration.offering.courseId !== courseId) {
+      res.status(404).json({ message: "Registration not found" });
+      return;
+    }
+
+    const updated = await prisma.registration.update({
+      where: { registrationId: regId },
+      data: { status },
+    });
+
+    res.status(200).json({ registration: updated });
+  }),
+);
+
+tutorsRouter.get(
   "/:courseId/cohorts",
   requireAuth,
   requireTutor,
