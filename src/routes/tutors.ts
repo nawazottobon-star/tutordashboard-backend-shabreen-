@@ -140,6 +140,44 @@ tutorsRouter.get(
 );
 
 tutorsRouter.get(
+  "/:courseId/offerings",
+  requireAuth,
+  requireTutor,
+  asyncHandler(async (req, res) => {
+    const auth = (req as AuthenticatedRequest).auth;
+    const { courseId } = req.params;
+    if (!auth) {
+      res.status(401).json({ message: "Unauthorized" });
+      return;
+    }
+
+    const allowed = await isTutorForCourse(auth.userId, courseId);
+    if (!allowed) {
+      res.status(403).json({ message: "Tutor is not assigned to this course" });
+      return;
+    }
+
+    const programType = typeof req.query.programType === "string" ? req.query.programType : undefined;
+    const offerings = await prisma.courseOffering.findMany({
+      where: {
+        courseId,
+        ...(programType ? { programType } : {}),
+      },
+      select: {
+        offeringId: true,
+        title: true,
+        programType: true,
+        isActive: true,
+        createdAt: true,
+      },
+      orderBy: { createdAt: "desc" },
+    });
+
+    res.status(200).json({ offerings });
+  }),
+);
+
+tutorsRouter.get(
   "/:courseId/registrations",
   requireAuth,
   requireTutor,
