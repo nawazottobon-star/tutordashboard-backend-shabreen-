@@ -4,7 +4,7 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
-    container_name: cp-backend-api
+    container_name: tutor-backend-api
     restart: unless-stopped
     ports:
       # Exposes container port 6720 to host port 6720 to avoid conflicts
