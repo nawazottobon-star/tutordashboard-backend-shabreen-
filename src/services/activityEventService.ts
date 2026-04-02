@@ -17,6 +17,7 @@ export type LearnerStatusRow = {
   fullName?: string | null;
   email?: string | null;
   moduleNo: number | null;
+  moduleName?: string | null;
   topicId: string | null;
   eventType: string;
   derivedStatus: string | null;
@@ -397,6 +398,7 @@ export async function getLearnerHistory(params: {
       user_id AS "userId",
       course_id AS "courseId",
       module_no AS "moduleNo",
+      (SELECT module_name FROM topics t WHERE t.course_id = learner_activity_events.course_id AND t.module_no = learner_activity_events.module_no LIMIT 1) AS "moduleName",
       topic_id AS "topicId",
       event_type AS "eventType",
       derived_status AS "derivedStatus",

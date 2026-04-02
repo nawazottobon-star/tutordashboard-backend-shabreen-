@@ -62,7 +62,7 @@ router.get(
     asyncHandler(async (req: AuthenticatedRequest, res: any) => {
         const { learnerUserId } = req.params;
         const courseId = req.query.courseId as string;
-        const limit = parseInt(req.query.limit as string) || 40;
+        const limit = parseInt(req.query.limit as string) || 20;
         const before = req.query.before ? new Date(req.query.before as string) : null;
         const { userId, role } = req.auth!;
 
@@ -80,7 +80,26 @@ router.get(
             before
         });
 
-        res.json({ events });
+        const hasMore = events.length === limit;
+        const nextCursor = hasMore ? events[events.length - 1].createdAt : null;
+
+        const mappedEvents = events.map(e => ({
+          id: e.eventId,
+          type: e.eventType.split('.')[0]?.toUpperCase() || 'GENERAL',
+          title: e.eventType.split('.').pop()?.toUpperCase().replace(/_/g, ' ') || 'ACTIVITY',
+          description: e.statusReason || 'Telemetry signal captured from the learner session.',
+          module: e.moduleNo ? `Module ${e.moduleNo}` : 'General Overview',
+          moduleName: e.moduleName || null,
+          timestamp: e.createdAt,
+          topicId: e.topicId,
+          derivedStatus: e.derivedStatus
+        }));
+
+        res.json({ 
+          events: mappedEvents,
+          nextCursor,
+          hasMore
+        });
     })
 );
 
