@@ -31,6 +31,7 @@ export async function getCourseEnrollments(courseId: string, cohortId?: string, 
             userId: member.userId,
             fullName: resolveDisplayName(member.user?.fullName ?? null, member.email),
             email: member.email,
+            batchNo: member.batchNo,
         }));
     }
 
@@ -69,6 +70,7 @@ export async function getCourseEnrollments(courseId: string, cohortId?: string, 
         userId: enrollment.user.userId,
         fullName: enrollment.user.fullName,
         email: enrollment.user.email,
+        batchNo: 0, // No batch for on-demand
     }));
 }
 
@@ -93,7 +95,7 @@ export async function getCourseProgressOverview(courseId: string, cohortId?: str
         }
     }
 
-    let targetUsers: { userId: string | null; email: string; fullName: string; enrolledAt: string }[] = [];
+    let targetUsers: { userId: string | null; email: string; fullName: string; enrolledAt: string; batchNo?: number }[] = [];
 
     if (cohortId) {
         const members = await prisma.cohortMember.findMany({
@@ -105,6 +107,7 @@ export async function getCourseProgressOverview(courseId: string, cohortId?: str
             email: m.email,
             fullName: resolveDisplayName(m.user?.fullName ?? null, m.email),
             enrolledAt: m.addedAt.toISOString(),
+            batchNo: m.batchNo,
         }));
     } else {
         const whereClause: Prisma.EnrollmentWhereInput = { courseId };
@@ -127,6 +130,7 @@ export async function getCourseProgressOverview(courseId: string, cohortId?: str
             email: e.user.email,
             fullName: resolveDisplayName(e.user.fullName ?? null, e.user.email),
             enrolledAt: e.enrolledAt.toISOString(),
+            batchNo: 0, // No batch for on-demand
         }));
     }
 
@@ -170,6 +174,7 @@ export async function getCourseProgressOverview(courseId: string, cohortId?: str
             completedModules: completedCount,
             totalModules,
             percent,
+            batchNo: user.batchNo,
         };
     });
 
