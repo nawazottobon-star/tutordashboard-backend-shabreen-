@@ -301,6 +301,103 @@ tutorsRouter.get(
 );
 
 tutorsRouter.get(
+  "/:courseId/cohorts/:cohortId/members",
+  requireAuth,
+  requireTutor,
+  asyncHandler(async (req, res) => {
+    const auth = (req as AuthenticatedRequest).auth;
+    const { courseId, cohortId } = req.params;
+    if (!auth) {
+      res.status(401).json({ message: "Unauthorized" });
+      return;
+    }
+
+    const allowed = await isTutorForCourse(auth.userId, courseId);
+    if (!allowed) {
+      res.status(403).json({ message: "Tutor is not assigned to this course" });
+      return;
+    }
+
+    const cohort = await prisma.cohort.findUnique({
+      where: { cohortId },
+      select: { cohortId: true, courseId: true },
+    });
+
+    if (!cohort || cohort.courseId !== courseId) {
+      res.status(404).json({ message: "Cohort not found" });
+      return;
+    }
+
+    const batchNo = typeof req.query.batchNo === "string" ? Number(req.query.batchNo) : undefined;
+    const members = await prisma.cohortMember.findMany({
+      where: {
+        cohortId,
+        ...(Number.isFinite(batchNo) ? { batchNo } : {}),
+      },
+      select: {
+        memberId: true,
+        userId: true,
+        email: true,
+        status: true,
+        batchNo: true,
+        addedAt: true,
+      },
+      orderBy: [{ batchNo: "asc" }, { addedAt: "desc" }],
+    });
+
+    res.status(200).json({ members });
+  }),
+);
+
+tutorsRouter.get(
+  "/:courseId/cohorts/:cohortId/batch-projects",
+  requireAuth,
+  requireTutor,
+  asyncHandler(async (req, res) => {
+    const auth = (req as AuthenticatedRequest).auth;
+    const { courseId, cohortId } = req.params;
+    if (!auth) {
+      res.status(401).json({ message: "Unauthorized" });
+      return;
+    }
+
+    const allowed = await isTutorForCourse(auth.userId, courseId);
+    if (!allowed) {
+      res.status(403).json({ message: "Tutor is not assigned to this course" });
+      return;
+    }
+
+    const cohort = await prisma.cohort.findUnique({
+      where: { cohortId },
+      select: { cohortId: true, courseId: true },
+    });
+
+    if (!cohort || cohort.courseId !== courseId) {
+      res.status(404).json({ message: "Cohort not found" });
+      return;
+    }
+
+    const batchNo = typeof req.query.batchNo === "string" ? Number(req.query.batchNo) : undefined;
+    const projects = await prisma.cohortBatchProject.findMany({
+      where: {
+        cohortId,
+        ...(Number.isFinite(batchNo) ? { batchNo } : {}),
+      },
+      select: {
+        projectId: true,
+        batchNo: true,
+        payload: true,
+        createdAt: true,
+        updatedAt: true,
+      },
+      orderBy: [{ batchNo: "asc" }, { updatedAt: "desc" }],
+    });
+
+    res.status(200).json({ projects });
+  }),
+);
+
+tutorsRouter.get(
   "/:courseId/progress",
   requireAuth,
   requireTutor,
