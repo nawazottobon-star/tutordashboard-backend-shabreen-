@@ -2,9 +2,24 @@ import express from "express";
 import { asyncHandler } from "../shared/utils/asyncHandler.js";
 import { requireAuth } from "../middleware/requireAuth.js";
 import { requireAdmin } from "../middleware/requireRole.js";
-import { getTutorApplications, approveTutorApplication, rejectTutorApplication } from "../services/adminService.js";
+import { 
+  getTutorApplications, 
+  approveTutorApplication, 
+  rejectTutorApplication,
+  getCourseSubmissions
+} from "../services/adminService.js";
 
 const adminRouter = express.Router();
+
+adminRouter.get(
+  "/course-submissions",
+  requireAuth,
+  requireAdmin,
+  asyncHandler(async (_req, res) => {
+    const submissions = await getCourseSubmissions();
+    res.status(200).json({ submissions });
+  }),
+);
 
 adminRouter.get(
   "/tutor-applications",

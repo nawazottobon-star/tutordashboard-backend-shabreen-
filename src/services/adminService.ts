@@ -266,3 +266,16 @@ export async function rejectTutorApplication(applicationId: string) {
 
     return { status: 200, message: "Application rejected" };
 }
+
+export async function getCourseSubmissions() {
+    return prisma.courseSubmission.findMany({
+        include: {
+            tutor: {
+                include: {
+                    user: true
+                }
+            }
+        },
+        orderBy: { createdAt: "desc" },
+    });
+}
