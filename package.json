@@ -29,6 +29,7 @@
     "nodemailer": "^7.0.12",
     "openai": "^6.9.0",
     "pdf-parse": "^2.4.5",
+    "socket.io": "^4.8.3",
     "zod": "^3.24.2"
   },
   "devDependencies": {

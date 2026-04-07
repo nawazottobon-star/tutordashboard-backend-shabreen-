@@ -113,6 +113,16 @@ tutorsRouter.get(
     res.status(200).json({ courses });
   }),
 );
+ 
+tutorsRouter.get(
+  "/org-users",
+  requireAuth,
+  requireTutor,
+  asyncHandler(async (req, res) => {
+    const users = await getOrgUsers();
+    res.status(200).json({ users });
+  }),
+);
 
 tutorsRouter.get(
   "/:courseId/enrollments",

@@ -32,6 +32,9 @@ model User {
   ragChatMessages RagChatMessage[]
   courseSubmissionsReviewed CourseSubmission[]
   registrations    Registration[]
+  cpConversations  CP_ConversationMember[]
+  cpMessages       CP_Message[]
+  cpMessageSeen    CP_MessageSeen[]
 
   @@map("users")
 }
@@ -124,6 +127,7 @@ model Cohort {
   members   CohortMember[]
   batchProjects CohortBatchProject[]
   coldCallMessages ColdCallMessage[]
+  cpConversations  CP_Conversation[]
 
   @@index([courseId], map: "idx_cohort_course")
   @@map("cohorts")
@@ -686,4 +690,73 @@ model WorkshopSession {
 
     @@index([offeringId], map: "idx_workshop_sessions_offering")
     @@map("workshop_sessions")
+}
+
+model CP_Conversation {
+  id           String               @id @default(dbgenerated("gen_random_uuid()")) @map("id") @db.Uuid
+  type         String               @map("type")
+  cohortId     String?              @map("cohort_id") @db.Uuid
+  batchNo      Int?                 @map("batch_no")
+  title        String               @map("title")
+  createdAt    DateTime             @default(now()) @map("created_at")
+  updatedAt    DateTime             @updatedAt @map("updated_at")
+
+  members      CP_ConversationMember[]
+  messages     CP_Message[]
+  seenStates   CP_MessageSeen[]
+
+  cohort       Cohort?              @relation(fields: [cohortId], references: [cohortId], onDelete: SetNull)
+
+  @@index([cohortId], map: "idx_cp_conversation_cohort")
+  @@map("cp_conversations")
+}
+
+model CP_ConversationMember {
+  id             String          @id @default(dbgenerated("gen_random_uuid()")) @map("id") @db.Uuid
+  conversationId String          @map("conversation_id") @db.Uuid
+  userId         String          @map("user_id") @db.Uuid
+  joinedAt       DateTime        @default(now()) @map("joined_at")
+
+  conversation   CP_Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  user           User            @relation(fields: [userId], references: [userId], onDelete: Cascade)
+
+  @@unique([conversationId, userId], map: "uq_cp_conversation_member_user")
+  @@index([userId], map: "idx_cp_conversation_member_user")
+  @@map("cp_conversation_members")
+}
+
+model CP_Message {
+  id             String          @id @default(dbgenerated("gen_random_uuid()")) @map("id") @db.Uuid
+  conversationId String          @map("conversation_id") @db.Uuid
+  senderId       String          @map("sender_id") @db.Uuid
+  content        String          @map("content")
+  type           String          @default("text") @map("type")
+  isPinned       Boolean         @default(false) @map("is_pinned")
+  isEdited       Boolean         @default(false) @map("is_edited")
+  isDeleted      Boolean         @default(false) @map("is_deleted")
+  pollData       Json?           @map("poll_data")
+  createdAt      DateTime        @default(now()) @map("created_at")
+  updatedAt      DateTime        @updatedAt @map("updated_at")
+
+  conversation   CP_Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  sender         User            @relation(fields: [senderId], references: [userId], onDelete: Cascade)
+  seenBy         CP_MessageSeen[] @relation("LastSeenMessage")
+
+  @@index([conversationId, createdAt], map: "idx_cp_message_conversation_time")
+  @@map("cp_messages")
+}
+
+model CP_MessageSeen {
+  id                String          @id @default(dbgenerated("gen_random_uuid()")) @map("id") @db.Uuid
+  conversationId    String          @map("conversation_id") @db.Uuid
+  userId            String          @map("user_id") @db.Uuid
+  lastSeenMessageId String          @map("last_seen_message_id") @db.Uuid
+  updatedAt         DateTime        @updatedAt @map("updated_at")
+
+  conversation      CP_Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  user              User            @relation(fields: [userId], references: [userId], onDelete: Cascade)
+  lastSeenMessage   CP_Message      @relation("LastSeenMessage", fields: [lastSeenMessageId], references: [id], onDelete: Cascade)
+
+  @@unique([conversationId, userId], map: "uq_cp_message_seen_user")
+  @@map("cp_message_seen")
 }

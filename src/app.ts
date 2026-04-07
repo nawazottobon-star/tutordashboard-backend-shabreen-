@@ -18,6 +18,7 @@ import { workshopsRouter } from "./routes/workshops.js";
 import { publicWorkshopsRouter } from "./routes/publicWorkshops.js";
 import { coldCallRouter } from "./routes/coldCall.js";
 import { aiRouter } from "./routes/ai.js";
+import { messageRouter } from "./routes/messageRoutes.js";
 
 export function createApp(): Express {
   const app = express();
@@ -78,6 +79,7 @@ export function createApp(): Express {
   apiRouter.use("/public/workshops", publicWorkshopsRouter);
   apiRouter.use("/cold-call", coldCallRouter);
   apiRouter.use("/ai", aiRouter);
+  apiRouter.use("/messaging", messageRouter);
   app.use("/api", apiRouter);
 
   app.use((err: Error, _req: express.Request, res: express.Response, _next: express.NextFunction) => {

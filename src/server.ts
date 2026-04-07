@@ -1,9 +1,21 @@
-﻿import process from "node:process";
+import process from "node:process";
+import http from "node:http";
+import { Server } from "socket.io";
 import { createApp } from "./app.js";
 import { env } from "./config/env.js";
 import { prisma } from "./services/prisma.js";
+import { setupMessageSocket } from "./services/messageSocketHandler.js";
 
 const app = createApp();
+const server = http.createServer(app);
+const io = new Server(server, {
+  cors: {
+    origin: "*", // Adjust this in production
+    methods: ["GET", "POST"],
+  },
+});
+
+setupMessageSocket(io);
 
 async function startServer(): Promise<void> {
   const dbUrl = new URL(env.databaseUrl);
@@ -17,7 +29,7 @@ async function startServer(): Promise<void> {
     return;
   }
 
-  const server = app.listen(env.port, () => {
+  server.listen(env.port, () => {
     console.log(`API ready on http://localhost:${env.port}`);
     console.log(`Primary frontend origin: ${env.frontendAppUrl}`);
     console.log(`OAuth redirect URI: ${env.googleRedirectUri}`);

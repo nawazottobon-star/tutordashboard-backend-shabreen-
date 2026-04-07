@@ -108,3 +108,21 @@ export async function loginTutor(emailRaw: string | undefined, passwordRaw: stri
         },
     };
 }
+export async function getOrgUsers() {
+    const users = await prisma.user.findMany({
+        select: {
+            userId: true,
+            fullName: true,
+            email: true,
+            role: true,
+        },
+        orderBy: { fullName: "asc" },
+    });
+ 
+    return users.map((u) => ({
+        id: u.userId,
+        full_name: u.fullName,
+        email: u.email,
+        role: u.role,
+    }));
+}
