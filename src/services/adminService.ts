@@ -279,3 +279,16 @@ export async function getCourseSubmissions() {
         orderBy: { createdAt: "desc" },
     });
 }
+
+export async function getCourseSubmissionById(submissionId: string) {
+    return prisma.courseSubmission.findUnique({
+        where: { submissionId },
+        include: {
+            tutor: {
+                include: {
+                    user: true
+                }
+            }
+        },
+    });
+}
