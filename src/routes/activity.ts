@@ -89,7 +89,8 @@ router.get(
           title: e.eventType.split('.').pop()?.toUpperCase().replace(/_/g, ' ') || 'ACTIVITY',
           description: e.statusReason || 'Telemetry signal captured from the learner session.',
           module: e.moduleNo ? `Module ${e.moduleNo}` : 'General Overview',
-          moduleName: e.moduleName || null,
+          moduleName: (e as any).moduleName || null,
+          topicTitle: (e as any).topicTitle || null,
           timestamp: e.createdAt,
           topicId: e.topicId,
           derivedStatus: e.derivedStatus
