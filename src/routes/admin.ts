@@ -6,7 +6,8 @@ import {
   getTutorApplications, 
   approveTutorApplication, 
   rejectTutorApplication,
-  getCourseSubmissions
+  getCourseSubmissions,
+  getCourseSubmissionById
 } from "../services/adminService.js";
 
 const adminRouter = express.Router();
@@ -18,6 +19,21 @@ adminRouter.get(
   asyncHandler(async (_req, res) => {
     const submissions = await getCourseSubmissions();
     res.status(200).json({ submissions });
+  }),
+);
+
+adminRouter.get(
+  "/course-submissions/:submissionId",
+  requireAuth,
+  requireAdmin,
+  asyncHandler(async (req, res) => {
+    const { submissionId } = req.params;
+    const submission = await getCourseSubmissionById(submissionId);
+    if (!submission) {
+      res.status(404).json({ message: "Submission not found" });
+      return;
+    }
+    res.status(200).json({ submission });
   }),
 );
 
