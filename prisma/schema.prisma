@@ -93,7 +93,7 @@ model Course {
   activityEvents LearnerActivityEvent[]
   ragChatSessions RagChatSession[]
   offerings      CourseOffering[]
-  draftTopics    DraftTopic[]
+  draftTopics    DraftTopics[]
   draftTopicAssets DraftTopicContentAsset[]
 
   @@map("courses")
@@ -280,7 +280,7 @@ model Topic {
   @@map("topics")
 }
 
-model DraftTopic {
+model DraftTopics {
   topicId              String                  @id @default(dbgenerated("gen_random_uuid()")) @map("topic_id") @db.Uuid
   courseId             String                  @map("course_id") @db.Uuid
   moduleNo             Int                     @map("module_no")
@@ -314,7 +314,7 @@ model DraftTopicContentAsset {
   createdAt   DateTime                 @default(now()) @map("created_at")
   updatedAt   DateTime                 @default(now()) @map("updated_at")
   course      Course                   @relation(fields: [courseId], references: [courseId], onDelete: Cascade)
-  topic       DraftTopic               @relation(fields: [topicId], references: [topicId], onDelete: Cascade)
+  topic       DraftTopics              @relation(fields: [topicId], references: [topicId], onDelete: Cascade)
 
   @@unique([topicId, contentKey, personaKey], map: "uq_draft_topic_content_assets_topic_key_persona")
   @@index([courseId], map: "idx_draft_topic_content_assets_course")
