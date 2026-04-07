@@ -11,6 +11,7 @@ import {
   getQuestionTypeAnalysis,
   getPerLearnerStats,
   getLearnerCustomQuestions,
+  getLearnerFullConversation,
   getModuleActivityOverview,
 } from "../services/chatbot-stats.service.js";
 import {
@@ -619,6 +620,35 @@ tutorsRouter.get(
       res.status(200).json({ questions });
     } catch {
       res.status(500).json({ message: "Failed to fetch custom questions" });
+    }
+  }),
+);
+
+tutorsRouter.get(
+  "/:courseId/chatbot-stats/learners/:learnerId/full-conversation",
+  requireAuth,
+  requireTutor,
+  asyncHandler(async (req, res) => {
+    const auth = (req as AuthenticatedRequest).auth;
+    const { courseId, learnerId } = req.params;
+    if (!auth) {
+      res.status(401).json({ message: "Unauthorized" });
+      return;
+    }
+
+    const allowed = await isTutorForCourse(auth.userId, courseId);
+    if (!allowed) {
+      res.status(403).json({ message: "Tutor is not assigned to this course" });
+      return;
+    }
+
+    const cohortId = typeof req.query.cohortId === "string" ? req.query.cohortId : undefined;
+
+    try {
+      const questions = await getLearnerFullConversation(courseId, learnerId, cohortId);
+      res.status(200).json({ questions });
+    } catch {
+      res.status(500).json({ message: "Failed to fetch full conversation" });
     }
   }),
 );

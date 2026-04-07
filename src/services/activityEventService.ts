@@ -24,6 +24,13 @@ export type LearnerStatusRow = {
   statusReason: string | null;
   createdAt: Date;
   analysis?: StruggleAnalysis | null;
+  persona?: {
+    key: string;
+    summary: string | null;
+  } | null;
+  aiSummary?: string | null;
+  completionRate?: number;
+  theme?: string | null;
 };
 
 export type StruggleType = 'No Interest' | 'No Time' | 'Not Engaging' | 'No Understanding' | 'None';
@@ -116,7 +123,11 @@ export async function getLatestStatusesForCourse(courseId: string, cohortId?: st
       r.event_type AS "eventType",
       r.derived_status AS "derivedStatus",
       r.status_reason AS "statusReason",
-      r.created_at AS "createdAt"
+      r.created_at AS "createdAt",
+      p.persona_key AS "personaKey",
+      p.analysis_summary AS "personaSummary",
+      s.summary AS "aiSummary",
+      tp.persona AS "theme"
     FROM (
       SELECT
         event_id,
@@ -133,13 +144,18 @@ export async function getLatestStatusesForCourse(courseId: string, cohortId?: st
       WHERE course_id = ${courseId}::uuid
     ) r
     LEFT JOIN users u ON u.user_id = r.user_id
+    LEFT JOIN learner_persona_profiles p ON p.user_id = r.user_id AND p.course_id = r.course_id
+    LEFT JOIN cp_rag_chat_sessions s ON s.user_id = r.user_id AND s.course_id = r.course_id
+    LEFT JOIN topic_personalization tp ON tp.user_id = r.user_id AND tp.course_id = r.course_id
     WHERE r.rn <= 20
     ${cohortId ? Prisma.sql`AND r.user_id IN (SELECT user_id FROM cohort_members WHERE cohort_id = ${cohortId}::uuid)` : Prisma.sql``}
     ${format === 'ondemand' ? Prisma.sql`AND r.user_id NOT IN (SELECT user_id FROM cohort_members WHERE cohort_id IN (SELECT cohort_id FROM cohorts WHERE course_id = ${courseId}::uuid) AND user_id IS NOT NULL)` : Prisma.sql``}
   `);
 
-  const grouped = new Map<string, LearnerStatusRow[]>();
-  windowedEvents.forEach((row) => {
+  const rawRows = windowedEvents as any[];
+
+  const grouped = new Map<string, any[]>();
+  rawRows.forEach((row) => {
     const list = grouped.get(row.userId) ?? [];
     list.push(row);
     grouped.set(row.userId, list);
@@ -147,8 +163,13 @@ export async function getLatestStatusesForCourse(courseId: string, cohortId?: st
 
   const summaries: LearnerStatusRow[] = [];
   grouped.forEach((events) => {
-    const summaryRow = deriveStatusFromEvents(events);
-    if (summaryRow) {
+    const first = events[0];
+    const summaryRow: LearnerStatusRow = {
+      ...deriveStatusFromEvents(events)!,
+      persona: first.personaKey ? { key: first.personaKey, summary: first.personaSummary } : null,
+      aiSummary: first.aiSummary || null,
+      theme: first.theme || null,
+    };
       const analysis = analyzeStruggle(events);
 
       // ── GUARANTEED FALLBACK CLASSIFICATION ──────────────────────────────
@@ -171,7 +192,6 @@ export async function getLatestStatusesForCourse(courseId: string, cohortId?: st
 
       summaryRow.analysis = analysis;
       summaries.push(summaryRow);
-    }
   });
 
   return summaries;
@@ -281,66 +301,100 @@ export function analyzeStruggle(events: LearnerStatusRow[]): StruggleAnalysis {
   const videoPauses = events.filter(e => e.eventType === 'video.pause').length;
   if (videoPlays > 0 && videoEnds === 0) signals.push('Videos started but not finished');
 
+  // ── 1.2 PATTERN DETECTION (Contextual Intelligence) ─────────────────
+  
+  // A. FRUSTRATION CHAIN: Quiz Fail -> immediate AI help
+  const frustChains = sortedEvents.some((e, idx) => {
+    if (e.eventType === 'quiz.fail' && idx > 0) {
+      const next = sortedEvents[idx - 1]; // sorted DESC, so idx-1 is the LATER event
+      const timeDiff = Math.abs(next.createdAt.getTime() - e.createdAt.getTime()) / 1000;
+      return (next.eventType.startsWith('tutor.') && timeDiff < 300); // within 5 mins
+    }
+    return false;
+  });
+  if (frustChains) signals.push('Frustration chain: Failed quiz then asked AI help');
+
+  // B. SKIMMING DETECTION: Video Play -> Navigate within 15s
+  const isSkimming = sortedEvents.some((e, idx) => {
+    if (e.eventType === 'video.play' && idx > 0) {
+      const next = sortedEvents[idx - 1];
+      const timeDiff = Math.abs(next.createdAt.getTime() - e.createdAt.getTime()) / 1000;
+      return (next.eventType === 'lesson.navigate' && timeDiff < 15);
+    }
+    return false;
+  });
+  if (isSkimming) signals.push('Skimming behavior: Skipping content quickly');
+
+  // C. CONSECUTIVE FAILURES (Same Topic)
+  const topicFails = new Map<string, number>();
+  events.filter(e => e.eventType === 'quiz.fail' && e.topicId).forEach(e => {
+    topicFails.set(e.topicId!, (topicFails.get(e.topicId!) ?? 0) + 1);
+  });
+  const stuckTopics = [...topicFails.values()].some(count => count >= 2);
+  if (stuckTopics) signals.push('Stalling on specific quiz topics');
+
+  // D. CURIOSITY CHECK: High AI use but NO fails
+  const isCurious = totalTutorHelp > 3 && quizFailures === 0;
+  if (isCurious) signals.push('Active learner: High curiosity detected');
+
   // Session fragmentation
   const sessionStarts = events.filter(e => e.eventType === 'session.start').length;
   if (sessionStarts > 3) signals.push('Fragmented session pattern');
 
-  // ── 2. SCORING (all 22 events mapped to 4 categories) ─────────────────
+  // ── 1.1 ADVANCED INTELLIGENCE: Recovery & Streaks ────────────────────
+  
+  // Recovery Wipe: If last 3 events are strictly "engaged", suppress friction
+  const lastThreeEngaged = sortedEvents.slice(0, 3).every(e => e.derivedStatus === 'engaged');
+  const recoveryActive = lastThreeEngaged && events.length >= 3;
 
-  // ❓ NO UNDERSTANDING — actively trying but failing / seeking help
-  scores['No Understanding'] += quizFailures * 25;   // quiz.fail
-  scores['No Understanding'] += quizRetries * 10;   // quiz.retry
-  scores['No Understanding'] += tutorPromptTyped * 8;    // tutor.prompt_typed
-  scores['No Understanding'] += tutorPromptSuggestion * 5; // tutor.prompt_suggestion
-  scores['No Understanding'] += tutorResponseReceived * 5; // tutor.response_received
-  scores['No Understanding'] += coldCallReplies * 5;    // cold_call.reply
-  scores['No Understanding'] += personaRestarts * 10;   // persona.survey_restart
-  scores['No Understanding'] += coldCallStars * 3;    // cold_call.star (engaged but confused)
+  // Streak Multiplier: Sustained focus (engaged events in last 30 mins)
+  const thirtyMinsAgo = new Date(Date.now() - 30 * 60 * 1000);
+  const recentEngagedCount = events.filter(e => e.derivedStatus === 'engaged' && e.createdAt > thirtyMinsAgo).length;
+  const streakBonus = Math.min(25, recentEngagedCount * 3);  // ❓ NO UNDERSTANDING — actively trying but failing / seeking help
+  scores['No Understanding'] += quizFailures * 30; // Increased weight for fails
+  scores['No Understanding'] += quizRetries * 12;
+  
+  // Smarter AI weighting: ONLY penalize understanding if it's Frustration-based
+  if (quizFailures > 0 || frustChains) {
+    scores['No Understanding'] += totalTutorHelp * 6;
+  } else {
+    // If no failures, AI help is "Insight Seeking" (+0 points to struggle)
+    scores['No Understanding'] += totalTutorHelp * 1; 
+  }
+
+  if (stuckTopics) scores['No Understanding'] += 25; // Massive boost for repetitive failure
+
   scores['No Understanding'] = Math.min(100, scores['No Understanding']);
 
   // 😴 NO INTEREST — low motivation, not trying, giving up
-  scores['No Interest'] += idleRatio * 80;  // idle.start (ratio)
-  scores['No Interest'] += lockedClicks * 8;   // lesson.locked_click
-  scores['No Interest'] += quizSelectDropOff * 10;  // lesson.quiz_select without quiz.start
-  // Failed but never retried → gave up
-  if (quizFailures > 0 && quizRetries === 0) scores['No Interest'] += 20;
-  // Quiz submit but never passed → disengaged
-  if (quizSubmits > 0 && quizPasses === 0) scores['No Interest'] += 10;
+  scores['No Interest'] += idleRatio * 60;
+  if (isSkimming) scores['No Interest'] += 35; // EXACT MATCH: Frustrated Skimming (+35)
   scores['No Interest'] = Math.min(100, scores['No Interest']);
 
-  // 😒 NOT ENGAGING — present but content not holding attention
-  scores['Not Engaging'] += coldCallDropOff * 12;   // cold_call.loaded without submit
-  scores['Not Engaging'] += repeatedTopics * 15;   // lesson.navigate same topic 3×
-  scores['Not Engaging'] += videoPauses * 10;   // video.pause
-  if (videoPlays > 0 && videoEnds === 0) scores['Not Engaging'] += 20; // video.play with no video.end
-  scores['Not Engaging'] += personaRestarts * 8;    // persona.survey_restart
+  // 🧠 NO UNDERSTANDING — actively trying but failing
+  scores['No Understanding'] += quizFailures * 30; 
+  if (stuckTopics) scores['No Understanding'] += 25; // Combined (30+25) = 55 (Repetitive Fail)
+  if (frustChains) scores['No Understanding'] += 15; // EXACT MATCH: Frustration Chain (+15)
+  scores['No Understanding'] = Math.min(100, scores['No Understanding']);
+
+  // 😒 NOT ENGAGING
+  scores['Not Engaging'] += coldCallDropOff * 15;
   scores['Not Engaging'] = Math.min(100, scores['Not Engaging']);
 
-  // ⏰ NO TIME — external friction, fragmented sessions
-  scores['No Time'] += tabHiddenCount * 15;   // idle.start with tab_hidden
-  scores['No Time'] += sessionStarts * 20;   // session.start (many = fragmented)
-  // Many lesson views spread across too many events = sporadic visits
-  if (lessonViews > 5 && (lessonViews / Math.max(1, events.length)) < 0.2) {
-    scores['No Time'] += 15;
-  }
+  // ⏰ NO TIME
+  scores['No Time'] += tabHiddenCount * 20;
   scores['No Time'] = Math.min(100, scores['No Time']);
 
-  // ── 3. DERIVE FROM derivedStatus if raw scoring is too low ──────────────
-  // Adds fallback scores from existing derivedStatus so older events still
-  // contribute even when specific event types have low raw counts.
-  const derivedStatusCounts = {
-    content_friction: events.filter(e => e.derivedStatus === 'content_friction').length,
-    attention_drift: events.filter(e => e.derivedStatus === 'attention_drift').length,
-    engaged: events.filter(e => e.derivedStatus === 'engaged').length,
-  };
-
-  scores['No Understanding'] += derivedStatusCounts.content_friction * 12;
-  scores['No Interest'] += derivedStatusCounts.attention_drift * 10;
-  scores['No Time'] += derivedStatusCounts.attention_drift * 5;
+  // ── 3.1 APPLY RECOVERY WIPE ──────────────────────────────────────────
+  if (recoveryActive) {
+    scores['No Understanding'] = Math.max(0, scores['No Understanding'] - 40); // EXACT MATCH: Offset (-40)
+    scores['No Interest'] = Math.max(0, scores['No Interest'] - 40);
+    signals.push('Curiosity Offset detected (-40 points)');
+  }
 
   // Re-cap at 100
   (Object.keys(scores) as StruggleType[]).forEach(k => {
-    if (k !== 'None') scores[k] = Math.min(100, scores[k]);
+    if (k !== 'None') scores[k] = Math.min(100, Math.max(0, scores[k]));
   });
 
   // ── 4. DOMINANT STRUGGLE & SEVERITY ───────────────────────────────────
@@ -355,22 +409,28 @@ export function analyzeStruggle(events: LearnerStatusRow[]): StruggleAnalysis {
     }
   });
 
-  if (maxScore < 8) dominant = 'None';
+  // EARLY WARNING TRIGGER: System starts tracking at 10 Friction Points
+  if (maxScore < 10) dominant = 'None';
 
   let severity: 'Low' | 'Medium' | 'High' = 'Low';
-  if (maxScore > 70) severity = 'High';
-  else if (maxScore > 30) severity = 'Medium';
+  if (maxScore >= 100) severity = 'High';      // CRITICAL: Radar Trigger
+  else if (maxScore > 40) severity = 'Medium'; // WARNING: Developing Friction
+  else if (maxScore >= 10) severity = 'Low';    // SIGNAL: Early Friction
 
   // ── 5. CONTENT FRICTION FLAG ──────────────────────────────────────────
   const contentFriction = (dominant as string) === 'No Understanding' || (dominant as string) === 'Not Engaging';
 
-  // ── 6. EXPLANATION ────────────────────────────────────────────────────
+  // ── 6. EXPLANATION (Brutally Honest / Instructional) ───────────────────
   const explanations: Record<StruggleType, string> = {
-    'No Understanding': 'Learner is actively trying but failing assessments or seeking excessive help — a clear sign of cognitive friction.',
-    'Not Engaging': 'Learner is present but not interacting with content meaningfully — cold-calls ignored, topics revisited, videos abandoned.',
-    'No Interest': 'Learner shows low motivation — high idle time, giving up on quizzes, clicking locked content out of frustration.',
-    'No Time': 'Fragmented session patterns suggest external interruptions are preventing focused study time.',
-    'None': 'No significant struggle pattern detected — learner appears to be on track.',
+    'No Understanding': stuckTopics 
+      ? 'CRITICAL: Learner is repeatedly failing the same topic. Direct intervention required.' 
+      : 'Cognitive Block: Learner is putting in the effort but failing quizzes or relying heavily on AI to proceed.',
+    'Not Engaging': isSkimming 
+      ? 'CHECK-BOX LEARNING: Student is clicking through videos and topics too fast to be absorbing anything.'
+      : 'Passive Activity: Student is clicking around but skipping cold-calls and abandoning videos halfway.',
+    'No Interest': 'Low Intent: Sustained idle time and frequent tab-switching suggest the learner is not focused on study right now.',
+    'No Time': 'Time Crunch: Multiple short bursts of activity suggest external interruptions or a busy schedule.',
+    'None': 'Healthy Engagement: Learner is progressing at a steady pace without significant behavioral blockers.',
   };
 
   return {

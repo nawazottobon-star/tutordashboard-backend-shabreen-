@@ -1,4 +1,4 @@
-﻿/**
+/**
  * Chatbot Statistics Service
  * 
  * Provides read-only functions to fetch and analyze chatbot interaction data.
@@ -568,11 +568,11 @@ export async function getPerLearnerStats(
 }
 
 /**
- * Get custom questions asked by a specific learner
- * Returns only questions identified as custom (not matching predefined prompts)
+ * Get all questions asked by a specific learner
+ * Returns questions with a flag indicating if they were custom or predefined
  * READ-ONLY operation
  */
-export async function getLearnerCustomQuestions(
+export async function getLearnerQuestions(
     courseId: string,
     learnerId: string,
     cohortId?: string
@@ -580,6 +580,7 @@ export async function getLearnerCustomQuestions(
     questionText: string;
     topicName: string;
     moduleName: string;
+    isCustom: boolean;
     askedAt: Date;
 }>> {
     // Verify learner is in the target cohort (if specified)
@@ -623,10 +624,11 @@ export async function getLearnerCustomQuestions(
         }
     });
 
-    const customQuestions: Array<{
+    const allQuestions: Array<{
         questionText: string;
         topicName: string;
         moduleName: string;
+        isCustom: boolean;
         askedAt: Date;
     }> = [];
 
@@ -639,19 +641,18 @@ export async function getLearnerCustomQuestions(
                 isSimilarQuestion(message.content, prompt.promptText)
             );
 
-            if (!isPredefined) {
-                customQuestions.push({
-                    questionText: message.content,
-                    topicName: session.topic?.topicName || 'Unknown Topic',
-                    moduleName: session.topic?.moduleName || 'Unknown Module',
-                    askedAt: message.createdAt
-                });
-            }
+            allQuestions.push({
+                questionText: message.content,
+                topicName: session.topic?.topicName || 'Unknown Topic',
+                moduleName: session.topic?.moduleName || 'Unknown Module',
+                isCustom: !isPredefined,
+                askedAt: message.createdAt
+            });
         }
     }
 
     // Sort by most recent first
-    return customQuestions.sort((a, b) => b.askedAt.getTime() - a.askedAt.getTime());
+    return allQuestions.sort((a, b) => b.askedAt.getTime() - a.askedAt.getTime());
 }
 
 /**
@@ -765,6 +766,59 @@ export async function getModuleActivityOverview(
             : 0
     }));
 
-    // Sort by total sessions (most active first)
+    // Sort by most sessions (most active first)
     return result.sort((a, b) => b.totalSessions - a.totalSessions);
+}
+
+/**
+ * Get only CUSTOM (non-predefined) questions asked by a specific learner.
+ * Returns the shape expected by the IntelPanel inquiry feed.
+ * READ-ONLY operation
+ */
+export async function getLearnerCustomQuestions(
+    courseId: string,
+    learnerId: string,
+    cohortId?: string
+): Promise<Array<{
+    questionText: string;
+    topicName: string;
+    moduleName: string;
+    askedAt: string;
+}>> {
+    const allQuestions = await getLearnerQuestions(courseId, learnerId, cohortId);
+
+    return allQuestions
+        .filter(q => q.isCustom)
+        .map(q => ({
+            questionText: q.questionText,
+            topicName: q.topicName,
+            moduleName: q.moduleName,
+            askedAt: q.askedAt.toISOString(),
+        }));
+}
+
+/**
+ * Get ALL (both custom and predefined) questions asked by a specific learner.
+ * Specifically for the Learner Intel Panel's high-context timeline.
+ */
+export async function getLearnerFullConversation(
+    courseId: string,
+    learnerId: string,
+    cohortId?: string
+): Promise<Array<{
+    questionText: string;
+    topicName: string;
+    moduleName: string;
+    askedAt: string;
+    isCustom: boolean;
+}>> {
+    const allQuestions = await getLearnerQuestions(courseId, learnerId, cohortId);
+
+    return allQuestions.map(q => ({
+        questionText: q.questionText,
+        topicName: q.topicName,
+        moduleName: q.moduleName,
+        askedAt: q.askedAt.toISOString(),
+        isCustom: q.isCustom
+    }));
 }
