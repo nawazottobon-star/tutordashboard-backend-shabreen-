@@ -85,7 +85,35 @@ adminRouter.get(
         orderBy: [{ moduleNo: "asc" }, { topicNumber: "asc" }],
       });
 
-      res.status(200).json({ topics });
+      const assets = await prisma.draftTopicContentAsset.findMany({
+        where: { courseId: submissionId },
+        select: {
+          topicId: true,
+          contentKey: true,
+          contentType: true,
+          personaKey: true,
+          payload: true,
+          topic: {
+            select: {
+              moduleNo: true,
+              topicNumber: true,
+            },
+          },
+        },
+      });
+
+      res.status(200).json({
+        topics,
+        assets: assets.map((asset) => ({
+          topicId: asset.topicId,
+          moduleNo: asset.topic.moduleNo,
+          topicNumber: asset.topic.topicNumber,
+          contentKey: asset.contentKey,
+          contentType: asset.contentType,
+          personaKey: asset.personaKey,
+          payload: asset.payload,
+        })),
+      });
     } catch (error) {
       const detail = error instanceof Error ? error.message : "Unknown error";
       res.status(500).json({ message: "Draft topics query failed", detail });
@@ -114,6 +142,7 @@ adminRouter.put(
       res.status(400).json({ message: "topics array is required" });
       return;
     }
+    const assets = Array.isArray(req.body?.assets) ? req.body.assets : [];
 
     try {
       const baseSlug = slugify(submission.courseName ?? "");
@@ -132,14 +161,24 @@ adminRouter.put(
           });
         }
 
-        await tx.draftTopics.deleteMany({ where: { courseId: submissionId } });
-        if (topics.length > 0) {
-          await tx.draftTopics.createMany({
-            data: topics.map((topic: any) => ({
-              courseId: submissionId,
-              moduleNo: Number(topic.moduleNo ?? 0),
+        const topicIdByKey = new Map<string, string>();
+        const incomingKeys = new Set<string>();
+
+        for (const topic of topics) {
+          const moduleNo = Number(topic.moduleNo ?? 0);
+          const topicNumber = Number(topic.topicNumber ?? 0);
+          const key = `${moduleNo}:${topicNumber}`;
+          incomingKeys.add(key);
+          const saved = await tx.draftTopics.upsert({
+            where: {
+              courseId_moduleNo_topicNumber: {
+                courseId: submissionId,
+                moduleNo,
+                topicNumber,
+              },
+            },
+            update: {
               moduleName: String(topic.moduleName ?? ""),
-              topicNumber: Number(topic.topicNumber ?? 0),
               topicName: String(topic.topicName ?? ""),
               contentType: String(topic.contentType ?? "reading"),
               videoUrl: topic.videoUrl ?? null,
@@ -149,8 +188,63 @@ adminRouter.put(
               textContentCooking: topic.textContentCooking ?? null,
               textContentAdventure: topic.textContentAdventure ?? null,
               isPreview: Boolean(topic.isPreview ?? false),
-            })),
+            },
+            create: {
+              courseId: submissionId,
+              moduleNo,
+              moduleName: String(topic.moduleName ?? ""),
+              topicNumber,
+              topicName: String(topic.topicName ?? ""),
+              contentType: String(topic.contentType ?? "reading"),
+              videoUrl: topic.videoUrl ?? null,
+              pptUrl: topic.pptUrl ?? null,
+              textContent: topic.textContent ?? null,
+              textContentSports: topic.textContentSports ?? null,
+              textContentCooking: topic.textContentCooking ?? null,
+              textContentAdventure: topic.textContentAdventure ?? null,
+              isPreview: Boolean(topic.isPreview ?? false),
+            },
+            select: { topicId: true },
           });
+          topicIdByKey.set(key, saved.topicId);
+        }
+
+        if (topics.length === 0) {
+          await tx.draftTopics.deleteMany({ where: { courseId: submissionId } });
+        } else {
+          await tx.draftTopics.deleteMany({
+            where: {
+              courseId: submissionId,
+              NOT: {
+                OR: topics.map((topic: any) => ({
+                  moduleNo: Number(topic.moduleNo ?? 0),
+                  topicNumber: Number(topic.topicNumber ?? 0),
+                })),
+              },
+            },
+          });
+        }
+
+        await tx.draftTopicContentAsset.deleteMany({ where: { courseId: submissionId } });
+        const assetRows = assets
+          .map((asset: any) => {
+            const moduleNo = Number(asset.moduleNo ?? 0);
+            const topicNumber = Number(asset.topicNumber ?? 0);
+            const topicId = topicIdByKey.get(`${moduleNo}:${topicNumber}`);
+            if (!topicId) return null;
+            return {
+              courseId: submissionId,
+              topicId,
+              contentKey: String(asset.contentKey ?? ""),
+              contentType: String(asset.contentType ?? "text"),
+              personaKey: asset.personaKey ?? null,
+              payload: asset.payload ?? {},
+            };
+          })
+          .filter((row: any) => row && row.contentKey);
+
+        if (assetRows.length > 0) {
+          await tx.draftTopicContentAsset.createMany({ data: assetRows });
         }
       });
 
@@ -239,14 +333,52 @@ adminRouter.post(
               textContentCooking: draft.textContentCooking,
               textContentAdventure: draft.textContentAdventure,
               isPreview: draft.isPreview,
-            },
-          });
-        }
-
-        await tx.courseSubmission.update({
-          where: { submissionId },
-          data: { status: "accepted" },
+          },
         });
+      }
+
+      const publishedTopics = await tx.topic.findMany({
+        where: { courseId: submissionId },
+        select: { topicId: true, moduleNo: true, topicNumber: true },
+      });
+      const publishedTopicIdByKey = new Map(
+        publishedTopics.map((topic) => [`${topic.moduleNo}:${topic.topicNumber}`, topic.topicId]),
+      );
+
+      await tx.topicContentAsset.deleteMany({ where: { courseId: submissionId } });
+      const draftAssets = await tx.draftTopicContentAsset.findMany({
+        where: { courseId: submissionId },
+        select: {
+          contentKey: true,
+          contentType: true,
+          personaKey: true,
+          payload: true,
+          topic: { select: { moduleNo: true, topicNumber: true } },
+        },
+      });
+      const publishAssetRows = draftAssets
+        .map((asset) => {
+          const topicId = publishedTopicIdByKey.get(`${asset.topic.moduleNo}:${asset.topic.topicNumber}`);
+          if (!topicId) return null;
+          return {
+            courseId: submissionId,
+            topicId,
+            contentKey: asset.contentKey,
+            contentType: asset.contentType,
+            personaKey: asset.personaKey ?? null,
+            payload: asset.payload,
+          };
+        })
+        .filter(Boolean);
+
+      if (publishAssetRows.length > 0) {
+        await tx.topicContentAsset.createMany({ data: publishAssetRows as any[] });
+      }
+
+      await tx.courseSubmission.update({
+        where: { submissionId },
+        data: { status: "accepted" },
+      });
       });
 
       res.status(200).json({ message: "Topics published" });
