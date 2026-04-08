@@ -7,6 +7,8 @@ export type CreateMessageInput = {
   content: string;
   type?: string;
   pollData?: any;
+  attachments?: any;
+  replyToId?: string;
 };
 
 function formatConversation(c: any, currentUserId: string): any {
@@ -182,6 +184,16 @@ function formatMessage(msg: any): any {
     is_edited: msg.isEdited,
     is_deleted: msg.isDeleted,
     poll_data: msg.pollData,
+    is_poll: msg.type === "poll" || (msg.pollData && Object.keys(msg.pollData).length > 0),
+    poll_question: msg.pollData?.question || "",
+    poll_options: msg.pollData?.options || [],
+    allow_multiple_answers: msg.pollData?.allowMultiple || false,
+    attachments: msg.attachments,
+    reply_to_id: msg.replyToId,
+    replied_message_content: msg.replyTo?.content,
+    replied_message_sender_name: msg.replyTo?.sender?.fullName,
+    reactions: msg.reactions,
+    poll_votes: msg.pollVotes,
   };
 }
 
@@ -193,24 +205,31 @@ export async function sendMessage(input: CreateMessageInput) {
       content: input.content,
       type: input.type || "text",
       pollData: input.pollData || Prisma.JsonNull,
+      attachments: input.attachments || Prisma.JsonNull,
+      replyToId: input.replyToId || null,
     },
     include: {
       sender: { select: { userId: true, fullName: true, email: true } },
+      replyTo: { select: { id: true, content: true, sender: { select: { fullName: true } } } },
     },
   });
   return formatMessage(msg);
 }
 
-export async function getConversationHistory(conversationId: string, limit = 50, before?: string) {
+export async function getConversationHistory(conversationId: string, userId: string, limit = 50, before?: string) {
   const messages = await prisma.cP_Message.findMany({
     where: {
       conversationId,
+      deletedFor: { none: { userId } },
       ...(before ? { createdAt: { lt: new Date(before) } } : {}),
     },
     orderBy: { createdAt: "desc" },
     take: limit,
     include: {
       sender: { select: { userId: true, fullName: true, email: true } },
+      replyTo: { select: { id: true, content: true, sender: { select: { fullName: true } } } },
+      reactions: { include: { user: { select: { userId: true, fullName: true } } } },
+      pollVotes: { include: { user: { select: { userId: true, fullName: true } } } },
     },
   });
   return messages.map(formatMessage);
@@ -387,5 +406,106 @@ export async function getCohortMembersForMessaging(cohortId: string) {
     full_name: u.fullName,
     email: u.email,
     role: u.role,
+  }));
+}
+
+export async function editMessage(messageId: string, userId: string, newContent: string) {
+  const msg = await prisma.cP_Message.findUnique({ where: { id: messageId } });
+  if (!msg || msg.senderId !== userId) throw new Error("Unauthorized or message not found");
+  
+  const updated = await prisma.cP_Message.update({
+    where: { id: messageId },
+    data: { content: newContent, isEdited: true, updatedAt: new Date() },
+    include: { sender: { select: { userId: true, fullName: true } }, replyTo: { select: { id: true, content: true, sender: { select: { fullName: true } } } } }
+  });
+  return formatMessage(updated);
+}
+
+export async function deleteMessageForEveryone(messageId: string, userId: string) {
+  const msg = await prisma.cP_Message.findUnique({ where: { id: messageId } });
+  if (!msg || msg.senderId !== userId) throw new Error("Unauthorized");
+
+  const deleted = await prisma.cP_Message.update({
+    where: { id: messageId },
+    data: { isDeleted: true, content: "This message was deleted" },
+    include: { sender: { select: { userId: true, fullName: true } }, replyTo: { select: { id: true, content: true, sender: { select: { fullName: true } } } } }
+  });
+  return formatMessage(deleted);
+}
+
+export async function deleteMessageForMe(messageId: string, userId: string) {
+  await prisma.cp_message_deleted_for_user.upsert({
+    where: { messageId_userId: { messageId, userId } },
+    create: { messageId, userId },
+    update: {}
+  });
+}
+
+export async function togglePin(messageId: string) {
+  const msg = await prisma.cP_Message.findUnique({ where: { id: messageId } });
+  if (!msg) throw new Error("Not found");
+  const updated = await prisma.cP_Message.update({
+    where: { id: messageId },
+    data: { isPinned: !msg.isPinned },
+    include: { sender: { select: { userId: true, fullName: true } }, replyTo: { select: { id: true, content: true, sender: { select: { fullName: true } } } } }
+  });
+  return formatMessage(updated);
+}
+
+export async function toggleReaction(messageId: string, userId: string, emoji: string) {
+  const existing = await prisma.cp_message_reaction.findUnique({
+    where: { messageId_userId_emoji: { messageId, userId, emoji } }
+  });
+
+  if (existing) {
+    await prisma.cp_message_reaction.delete({ where: { id: existing.id } });
+  } else {
+    await prisma.cp_message_reaction.create({ data: { messageId, userId, emoji } });
+  }
+}
+
+export async function submitPollVote(messageId: string, userId: string, optionIndex: number, allowMultiple: boolean) {
+  const existingVote = await prisma.cp_poll_vote.findFirst({
+    where: { messageId, userId, optionIndex }
+  });
+
+  if (existingVote) {
+    // Toggle off
+    await prisma.cp_poll_vote.delete({ where: { id: existingVote.id } });
+  } else {
+    if (!allowMultiple) {
+      await prisma.cp_poll_vote.deleteMany({ where: { messageId, userId } });
+    }
+    await prisma.cp_poll_vote.create({
+      data: { messageId, userId, optionIndex }
+    });
+  }
+}
+
+export async function getMessageReactions(messageId: string) {
+  const reactions = await prisma.cp_message_reaction.findMany({
+    where: { messageId },
+    include: { user: { select: { userId: true, fullName: true } } }
+  });
+  
+  const grouped: Record<string, { count: number; users: any[] }> = {};
+  for(const r of reactions) {
+    if(!grouped[r.emoji]) grouped[r.emoji] = { count: 0, users: [] };
+    grouped[r.emoji].count++;
+    grouped[r.emoji].users.push({ user_id: r.user.userId, full_name: r.user.fullName });
+  }
+  return grouped;
+}
+
+export async function getMessagePollVotes(messageId: string) {
+  const votes = await prisma.cp_poll_vote.findMany({
+    where: { messageId },
+    include: { user: { select: { userId: true, fullName: true } } }
+  });
+  
+  return votes.map(v => ({
+    user_id: v.user.userId,
+    full_name: v.user.fullName,
+    option_index: v.optionIndex
   }));
 }

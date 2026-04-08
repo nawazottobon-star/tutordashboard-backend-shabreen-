@@ -35,6 +35,9 @@ model User {
   cpConversations  CP_ConversationMember[]
   cpMessages       CP_Message[]
   cpMessageSeen    CP_MessageSeen[]
+  cpMessageReactions cp_message_reaction[]
+  cpPollVotes        cp_poll_vote[]
+  cpMessageDeleted   cp_message_deleted_for_user[]
 
   @@map("users")
 }
@@ -906,12 +909,19 @@ model CP_Message {
   isEdited       Boolean         @default(false) @map("is_edited")
   isDeleted      Boolean         @default(false) @map("is_deleted")
   pollData       Json?           @map("poll_data")
+  attachments    Json?           @map("attachments")
+  replyToId      String?         @map("reply_to_id") @db.Uuid
   createdAt      DateTime        @default(now()) @map("created_at")
   updatedAt      DateTime        @updatedAt @map("updated_at")
 
   conversation   CP_Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
   sender         User            @relation(fields: [senderId], references: [userId], onDelete: Cascade)
   seenBy         CP_MessageSeen[] @relation("LastSeenMessage")
+  replyTo        CP_Message?     @relation("MessageReplies", fields: [replyToId], references: [id], onDelete: SetNull)
+  replies        CP_Message[]    @relation("MessageReplies")
+  reactions      cp_message_reaction[]
+  pollVotes      cp_poll_vote[]
+  deletedFor     cp_message_deleted_for_user[]
 
   @@index([conversationId, createdAt], map: "idx_cp_message_conversation_time")
   @@map("cp_messages")
@@ -930,4 +940,45 @@ model CP_MessageSeen {
 
   @@unique([conversationId, userId], map: "uq_cp_message_seen_user")
   @@map("cp_message_seen")
+}
+
+model cp_message_reaction {
+  id        String     @id @default(dbgenerated("gen_random_uuid()")) @map("id") @db.Uuid
+  messageId String     @map("message_id") @db.Uuid
+  userId    String     @map("user_id") @db.Uuid
+  emoji     String     @map("emoji")
+  createdAt DateTime   @default(now()) @map("created_at")
+
+  message   CP_Message @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  user      User       @relation(fields: [userId], references: [userId], onDelete: Cascade)
+
+  @@unique([messageId, userId, emoji], map: "uq_cp_message_reaction")
+  @@map("cp_message_reactions")
+}
+
+model cp_poll_vote {
+  id          String     @id @default(dbgenerated("gen_random_uuid()")) @map("id") @db.Uuid
+  messageId   String     @map("message_id") @db.Uuid
+  userId      String     @map("user_id") @db.Uuid
+  optionIndex Int        @map("option_index")
+  createdAt   DateTime   @default(now()) @map("created_at")
+
+  message     CP_Message @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  user        User       @relation(fields: [userId], references: [userId], onDelete: Cascade)
+
+  @@unique([messageId, userId, optionIndex], map: "uq_cp_poll_vote")
+  @@map("cp_poll_votes")
+}
+
+model cp_message_deleted_for_user {
+  id        String     @id @default(dbgenerated("gen_random_uuid()")) @map("id") @db.Uuid
+  messageId String     @map("message_id") @db.Uuid
+  userId    String     @map("user_id") @db.Uuid
+  createdAt DateTime   @default(now()) @map("created_at")
+
+  message   CP_Message @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  user      User       @relation(fields: [userId], references: [userId], onDelete: Cascade)
+
+  @@unique([messageId, userId], map: "uq_cp_message_deleted_user")
+  @@map("cp_message_deleted_for_user")
 }

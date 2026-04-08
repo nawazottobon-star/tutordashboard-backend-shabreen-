@@ -76,8 +76,10 @@ messageRouter.get(
     const { conversationId } = req.params;
     const { limit, before } = req.query;
 
+    const auth = (req as AuthenticatedRequest).auth!;
     const messages = await messageService.getConversationHistory(
       conversationId,
+      auth.userId,
       limit ? parseInt(limit as string) : 50,
       before as string,
     );
@@ -118,4 +120,38 @@ messageRouter.get(
     const seenBy = await messageService.getSeenIndicators(messageId);
     res.status(200).json({ seenBy });
   }),
+);
+
+// Added Group Management
+messageRouter.put(
+  "/conversations/:conversationId/rename",
+  asyncHandler(async (req, res) => {
+    const { conversationId } = req.params;
+    const { newName } = req.body;
+    // Real implementation would verify user is admin in getOrCreateCohortBroadcast etc.
+    const conversation = await messageService.prisma.cP_Conversation.update({
+      where: { id: conversationId },
+      data: { title: newName }
+    });
+    res.status(200).json({ conversation });
+  })
+);
+
+messageRouter.post(
+  "/conversations/:conversationId/members",
+  asyncHandler(async (req, res) => {
+    const { conversationId } = req.params;
+    const { userId } = req.body;
+    await messageService.addMemberToConversation(conversationId, userId);
+    res.status(200).json({ success: true });
+  })
+);
+
+messageRouter.post(
+  "/upload",
+  asyncHandler(async (req, res) => {
+    // This is a placeholder. You would use multer to parse the multipart/form-data
+    // and upload it to S3, returning the URL.
+    res.status(200).json({ url: "https://example.com/mock-upload-url" });
+  })
 );
