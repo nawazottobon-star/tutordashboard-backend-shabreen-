@@ -666,6 +666,7 @@ model CourseSubmission {
   requiresApiKey     Boolean                @default(false) @map("requires_api_key")
   courseObjectives   String?                @map("course_objectives")
   submissionMode     String                 @default("simple") @map("submission_mode")
+  programType        String                 @default("ondemand") @map("program_type")
   moduleCount        Int                    @default(1) @map("module_count")
   uploadedDocuments  Json                   @default("[]") @map("uploaded_documents")
   videoLinks         Json                   @default("[]") @map("video_links")

@@ -388,11 +388,61 @@ adminRouter.post(
         await tx.topicContentAsset.createMany({ data: publishAssetRows as any[] });
       }
 
-        await tx.courseSubmission.update({
-          where: { submissionId },
-          data: { status: "approved" },
-        });
+      // Auto-create/update the live CourseOffering based on the intention from the Tutor
+      const submissionProgramType = (submission as any).programType || "ondemand";
+      await tx.courseOffering.upsert({
+        where: {
+          courseId_programType_title: {
+            courseId: submissionId,
+            programType: submissionProgramType,
+            title: submission.courseName || "Untitled Course",
+          }
+        },
+        update: {
+          isActive: true,
+          description: submission.description ?? null,
+          priceCents: Math.round(Number(submission.priceLow ?? 0) * 100),
+        },
+        create: {
+          courseId: submissionId,
+          programType: submissionProgramType,
+          title: submission.courseName || "Untitled Course",
+          description: submission.description ?? null,
+          isActive: true,
+          priceCents: Math.round(Number(submission.priceLow ?? 0) * 100),
+          applicationRequired: submissionProgramType === "cohort",
+          assessmentRequired: false,
+        }
       });
+
+      // Assign the submitting tutor as the owner of the live course so it appears in Command Center
+      if (submission.tutorId) {
+        const existingAssignment = await tx.courseTutor.findFirst({
+          where: { courseId: submissionId, tutorId: submission.tutorId }
+        });
+        
+        if (!existingAssignment) {
+          await tx.courseTutor.create({
+            data: {
+              courseId: submissionId,
+              tutorId: submission.tutorId,
+              role: "owner",
+              isActive: true,
+            }
+          });
+        } else if (!existingAssignment.isActive) {
+          await tx.courseTutor.update({
+            where: { courseTutorId: existingAssignment.courseTutorId },
+            data: { isActive: true }
+          });
+        }
+      }
+
+      await tx.courseSubmission.update({
+        where: { submissionId },
+        data: { status: "approved" },
+      });
+    });
 
       res.status(200).json({ message: "Topics published" });
     } catch (error) {

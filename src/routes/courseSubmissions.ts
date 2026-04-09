@@ -34,6 +34,7 @@ const submissionSchema = z.object({
   submissionMode: z.string().default("simple"),
   structuredCurriculum: z.any().optional(),
   status: z.enum(["draft", "pending_review", "accepted", "rejected"]).default("draft"),
+  programType: z.enum(["cohort", "ondemand", "workshop"]).default("ondemand"),
 });
 
 courseSubmissionsRouter.post(
@@ -97,6 +98,7 @@ courseSubmissionsRouter.post(
         videoLinks: payload.videoLinks,
         structuredCurriculum: payload.structuredCurriculum,
         status: payload.status,
+        programType: payload.programType,
       }
     });
 
