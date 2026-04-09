@@ -298,6 +298,19 @@ adminRouter.post(
           });
         }
 
+        // 1. Surgical Topic Cleanup: Remove live topics that are NOT in the incoming draft
+        await tx.topic.deleteMany({
+          where: {
+            courseId: submissionId,
+            NOT: {
+              OR: draftTopics.map((draft: any) => ({
+                moduleNo: draft.moduleNo,
+                topicNumber: draft.topicNumber,
+              })),
+            },
+          },
+        });
+
         for (const draft of draftTopics) {
           await tx.topic.upsert({
             where: {
@@ -375,10 +388,10 @@ adminRouter.post(
         await tx.topicContentAsset.createMany({ data: publishAssetRows as any[] });
       }
 
-      await tx.courseSubmission.update({
-        where: { submissionId },
-        data: { status: "accepted" },
-      });
+        await tx.courseSubmission.update({
+          where: { submissionId },
+          data: { status: "approved" },
+        });
       });
 
       res.status(200).json({ message: "Topics published" });
