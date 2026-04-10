@@ -134,19 +134,26 @@ model CartItem {
 model Cohort {
   cohortId  String   @id @default(dbgenerated("gen_random_uuid()")) @map("cohort_id") @db.Uuid
   courseId  String   @map("course_id") @db.Uuid
+  offeringId String? @map("offering_id") @db.Uuid
   name      String   @map("name")
   isActive  Boolean  @default(true) @map("is_active")
   startsAt  DateTime? @map("starts_at")
   endsAt    DateTime? @map("ends_at")
+  registrationOpenAt  DateTime? @map("registration_open_at")
+  registrationCloseAt DateTime? @map("registration_close_at")
+  seatLimit           Int?      @map("seat_limit")
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @updatedAt @map("updated_at")
   course    Course   @relation(fields: [courseId], references: [courseId], onDelete: Cascade)
+  offering  CourseOffering? @relation(fields: [offeringId], references: [offeringId], onDelete: SetNull)
   members   CohortMember[]
+  registrations Registration[]
   batchProjects CohortBatchProject[]
   coldCallMessages ColdCallMessage[]
   cpConversations  CP_Conversation[]
 
   @@index([courseId], map: "idx_cohort_course")
+  @@index([offeringId], map: "idx_cohort_offering")
   @@map("cohorts")
 }
 
@@ -791,6 +798,7 @@ model CourseOffering {
   workshopSessions    WorkshopSession[]
   questions           AssessmentQuestion[]
   registrations       Registration[]
+  cohorts             Cohort[]
 
   @@unique([courseId, programType, title])
   @@map("course_offerings")
@@ -814,6 +822,7 @@ model AssessmentQuestion {
 model Registration {
   registrationId       String         @id @default(dbgenerated("gen_random_uuid()")) @map("registration_id") @db.Uuid
   offeringId           String         @map("offering_id") @db.Uuid
+  cohortId             String?        @map("cohort_id") @db.Uuid
   userId               String?        @map("user_id") @db.Uuid
   fullName             String         @map("full_name")
   email                String         @map("email")
@@ -833,6 +842,7 @@ model Registration {
   updatedAt            DateTime       @updatedAt @map("updated_at")
   sessionId            String?        @map("session_id") @db.Uuid
   offering             CourseOffering @relation(fields: [offeringId], references: [offeringId], onDelete: Cascade)
+  cohort               Cohort?        @relation(fields: [cohortId], references: [cohortId], onDelete: SetNull)
   user                 User?          @relation(fields: [userId], references: [userId], onDelete: SetNull)
   session              WorkshopSession? @relation(fields: [sessionId], references: [sessionId], onDelete: SetNull)
 
