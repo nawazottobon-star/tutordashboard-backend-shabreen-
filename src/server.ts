@@ -16,6 +16,7 @@ const io = new Server(server, {
 });
 
 setupMessageSocket(io);
+app.set("io", io);
 
 async function startServer(): Promise<void> {
   const dbUrl = new URL(env.databaseUrl);

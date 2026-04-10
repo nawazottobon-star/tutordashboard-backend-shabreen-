@@ -36,6 +36,17 @@ export function setupMessageSocket(io: Server) {
       console.log(`User ${userId} left conversation ${conversationId}`);
     });
 
+    // --- Audit Log Rooms ---
+    socket.on("join_audit", (submissionId: string) => {
+      socket.join(`audit:${submissionId}`);
+      console.log(`User ${userId} joined audit room ${submissionId}`);
+    });
+
+    socket.on("leave_audit", (submissionId: string) => {
+      socket.leave(`audit:${submissionId}`);
+      console.log(`User ${userId} left audit room ${submissionId}`);
+    });
+
     socket.on("send_message", async (data: { conversationId: string; content: string; type?: string; pollData?: any; attachments?: any, replyToId?: string }) => {
       console.log(`Incoming message from ${userId} to conv ${data.conversationId}`);
       try {

@@ -38,6 +38,7 @@ model User {
   cpMessageReactions cp_message_reaction[]
   cpPollVotes        cp_poll_vote[]
   cpMessageDeleted   cp_message_deleted_for_user[]
+  auditMessagesSent   CourseAuditMessage[]
 
   @@map("users")
 }
@@ -687,6 +688,7 @@ model CourseSubmission {
 
   tutor              Tutor                  @relation(fields: [tutorId], references: [tutorId], onDelete: Cascade)
   reviewer           User?                  @relation(fields: [reviewedBy], references: [userId], onDelete: SetNull)
+  auditMessages      CourseAuditMessage[]
 
   @@index([tutorId], map: "idx_course_submissions_tutor")
   @@index([status], map: "idx_course_submissions_status")
@@ -982,4 +984,24 @@ model cp_message_deleted_for_user {
 
   @@unique([messageId, userId], map: "uq_cp_message_deleted_user")
   @@map("cp_message_deleted_for_user")
+}
+
+model CourseAuditMessage {
+  id           String   @id @default(dbgenerated("gen_random_uuid()")) @map("id") @db.Uuid
+  
+  submissionId String   @map("submission_id") @db.Uuid
+  submission   CourseSubmission @relation(fields: [submissionId], references: [submissionId], onDelete: Cascade)
+
+  senderId     String   @map("sender_id") @db.Uuid
+  sender       User     @relation(fields: [senderId], references: [userId], onDelete: Cascade)
+  senderRole   String   @map("sender_role") // "Tutor" | "Admin"
+  
+  type         String   @default("standard")
+  text         String?  @map("text")
+  tasks        Json?    // JSONB: [{location, text, completed, verified, reason}]
+  
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  @@index([submissionId])
+  @@map("course_audit_messages")
 }
