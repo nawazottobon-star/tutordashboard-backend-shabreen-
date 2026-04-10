@@ -147,11 +147,35 @@ messageRouter.post(
   })
 );
 
+import multer from "multer";
+import path from "path";
+import { fileURLToPath } from "url";
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
+const storage = multer.diskStorage({
+  destination: (req, file, cb) => {
+    cb(null, path.join(__dirname, "../../uploads/"));
+  },
+  filename: (req, file, cb) => {
+    const uniqueSuffix = Date.now() + "-" + Math.round(Math.random() * 1e9);
+    cb(null, uniqueSuffix + "-" + file.originalname);
+  },
+});
+
+const upload = multer({ storage });
+
 messageRouter.post(
   "/upload",
+  upload.single("file"),
   asyncHandler(async (req, res) => {
-    // This is a placeholder. You would use multer to parse the multipart/form-data
-    // and upload it to S3, returning the URL.
-    res.status(200).json({ url: "https://example.com/mock-upload-url" });
-  })
+    if (!req.file) {
+      res.status(400).json({ message: "No file uploaded" });
+      return;
+    }
+    // Return the permanent URL
+    const fileUrl = `/uploads/${req.file.filename}`;
+    res.status(200).json({ url: fileUrl, file_name: req.file.originalname });
+  }),
 );
