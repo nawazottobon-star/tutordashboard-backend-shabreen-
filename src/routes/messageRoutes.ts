@@ -148,34 +148,72 @@ messageRouter.post(
 );
 
 import multer from "multer";
-import path from "path";
-import { fileURLToPath } from "url";
+import { uploadFileToOneDrive } from "../services/oneDriveService.js";
 
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
+const MAX_FILE_SIZE = 20 * 1024 * 1024;
+const ALLOWED_MIME_TYPES = new Set([
+  "application/pdf",
+  "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  "text/plain",
+  "image/png",
+  "image/jpeg",
+  "image/webp",
+  "image/gif",
+]);
 
-const storage = multer.diskStorage({
-  destination: (req, file, cb) => {
-    cb(null, path.join(__dirname, "../../uploads/"));
-  },
-  filename: (req, file, cb) => {
-    const uniqueSuffix = Date.now() + "-" + Math.round(Math.random() * 1e9);
-    cb(null, uniqueSuffix + "-" + file.originalname);
+const storage = multer.memoryStorage();
+
+const upload = multer({
+  storage,
+  limits: { fileSize: MAX_FILE_SIZE },
+  fileFilter: (_req, file, cb) => {
+    if (!ALLOWED_MIME_TYPES.has(file.mimetype)) {
+      cb(new Error("Unsupported file type"));
+      return;
+    }
+    cb(null, true);
   },
 });
 
-const upload = multer({ storage });
-
 messageRouter.post(
   "/upload",
-  upload.single("file"),
+  (req, res, next) => {
+    upload.single("file")(req, res, (err) => {
+      if (err) {
+        const message =
+          err instanceof multer.MulterError && err.code === "LIMIT_FILE_SIZE"
+            ? `File too large. Max ${Math.round(MAX_FILE_SIZE / (1024 * 1024))}MB`
+            : err.message || "Upload failed";
+        res.status(400).json({ message });
+        return;
+      }
+      next();
+    });
+  },
   asyncHandler(async (req, res) => {
     if (!req.file) {
       res.status(400).json({ message: "No file uploaded" });
       return;
     }
-    // Return the permanent URL
-    const fileUrl = `/uploads/${req.file.filename}`;
-    res.status(200).json({ url: fileUrl, file_name: req.file.originalname });
+    const { conversationId } = req.body;
+    if (!conversationId || typeof conversationId !== "string") {
+      res.status(400).json({ message: "conversationId is required" });
+      return;
+    }
+
+    try {
+      const uploaded = await uploadFileToOneDrive(
+        req.file.buffer,
+        req.file.originalname,
+        req.file.mimetype,
+        conversationId,
+      );
+      res.status(200).json(uploaded);
+    } catch (err: any) {
+      res.status(502).json({
+        message: "OneDrive upload failed",
+        detail: err?.message ?? "Unknown error",
+      });
+    }
   }),
 );
