@@ -283,6 +283,34 @@ adminRouter.post(
         return;
       }
 
+      // --- AUDIT SENTINEL: HARD LOCK ---
+      // Check for any unresolved tasks in the Audit Log before allowing publication
+      const auditHistory = await prisma.courseAuditMessage.findMany({
+        where: { submissionId }
+      });
+
+      const pendingTasks: string[] = [];
+      auditHistory.forEach(msg => {
+        if (msg.type === "request_edit" && Array.isArray(msg.tasks)) {
+          const tasks = msg.tasks as any[];
+          tasks.forEach(t => {
+            // Ignore tasks that have been soft-deleted
+            if (!t.deleted && (!t.completed || !t.verified)) {
+              pendingTasks.push(t.text);
+            }
+          });
+        }
+      });
+
+      if (pendingTasks.length > 0) {
+        res.status(400).json({ 
+          message: `Cannot publish: There are ${pendingTasks.length} unresolved tasks in the Audit Log that must be completed and verified first.`,
+          pendingTasks: pendingTasks.slice(0, 5) // Show a few examples
+        });
+        return;
+      }
+      // ---------------------------------
+
       await prisma.$transaction(async (tx) => {
         const existingCourse = await tx.course.findUnique({ where: { courseId: submissionId } });
         if (!existingCourse) {

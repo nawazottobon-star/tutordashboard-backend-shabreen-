@@ -4,7 +4,8 @@ import { requireAuth, type AuthenticatedRequest } from "../middleware/requireAut
 import { 
   getAuditLog, 
   addAuditEntry, 
-  updateAuditTaskStatus 
+  updateAuditTaskStatus,
+  deleteAuditTask 
 } from "../services/auditService.js";
 
 export const auditLogRouter = express.Router();
@@ -82,5 +83,19 @@ auditLogRouter.patch(
     broadcastUpdate(req, updatedMessage.submissionId);
 
     res.status(200).json({ message: updatedMessage });
+  })
+);
+// 4. Delete a single task
+auditLogRouter.delete(
+  "/:submissionId/message/:messageId/task/:taskId",
+  requireAuth,
+  asyncHandler(async (req, res) => {
+    const { submissionId, messageId, taskId } = req.params;
+
+    await deleteAuditTask(messageId, taskId);
+
+    broadcastUpdate(req, submissionId);
+
+    res.status(200).json({ message: "Task deleted successfully" });
   })
 );
