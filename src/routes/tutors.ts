@@ -1,6 +1,7 @@
 import express from "express";
 import { asyncHandler } from "../shared/utils/asyncHandler.js";
 import { prisma } from "../services/prisma.js";
+import { Prisma } from "@prisma/client";
 import { requireAuth, type AuthenticatedRequest } from "../middleware/requireAuth.js";
 import { requireTutor } from "../middleware/requireRole.js";
 import { generateTutorCopilotAnswer, improveEmailMessage } from "../rag/openAiClient.js";
@@ -169,7 +170,7 @@ tutorsRouter.get(
     }
 
     const programType = typeof req.query.programType === "string" ? req.query.programType : undefined;
-    const offerings = await prisma.courseOffering.findMany({
+  const offerings = await prisma.courseOffering.findMany({
       where: {
         courseId,
         ...(programType ? { programType } : {}),
@@ -179,12 +180,247 @@ tutorsRouter.get(
         title: true,
         programType: true,
         isActive: true,
+        assessmentRequired: true,
         createdAt: true,
       },
       orderBy: { createdAt: "desc" },
     });
 
     res.status(200).json({ offerings });
+  }),
+);
+
+tutorsRouter.get(
+  "/:courseId/offerings/:offeringId/assessment-questions",
+  requireAuth,
+  requireTutor,
+  asyncHandler(async (req, res) => {
+    const auth = (req as AuthenticatedRequest).auth;
+    const { courseId, offeringId } = req.params;
+    if (!auth) {
+      res.status(401).json({ message: "Unauthorized" });
+      return;
+    }
+
+    const allowed = await isTutorForCourse(auth.userId, courseId);
+    if (!allowed) {
+      res.status(403).json({ message: "Tutor is not assigned to this course" });
+      return;
+    }
+
+    const offering = await prisma.courseOffering.findUnique({
+      where: { offeringId },
+      select: { offeringId: true, courseId: true },
+    });
+
+    if (!offering || offering.courseId !== courseId) {
+      res.status(404).json({ message: "Offering not found" });
+      return;
+    }
+
+    const questions = await prisma.assessmentQuestion.findMany({
+      where: {
+        offeringId,
+        isActive: true,
+      },
+      orderBy: { questionNumber: "asc" },
+      select: {
+        questionId: true,
+        questionNumber: true,
+        questionText: true,
+        questionType: true,
+        mcqOptions: true,
+        isActive: true,
+        createdAt: true,
+      },
+    });
+
+    res.status(200).json({ questions });
+  }),
+);
+
+tutorsRouter.post(
+  "/:courseId/offerings/:offeringId/assessment-questions",
+  requireAuth,
+  requireTutor,
+  asyncHandler(async (req, res) => {
+    const auth = (req as AuthenticatedRequest).auth;
+    const { courseId, offeringId } = req.params;
+    if (!auth) {
+      res.status(401).json({ message: "Unauthorized" });
+      return;
+    }
+
+    const allowed = await isTutorForCourse(auth.userId, courseId);
+    if (!allowed) {
+      res.status(403).json({ message: "Tutor is not assigned to this course" });
+      return;
+    }
+
+    const offering = await prisma.courseOffering.findUnique({
+      where: { offeringId },
+      select: { offeringId: true, courseId: true, programType: true },
+    });
+
+    if (!offering || offering.courseId !== courseId) {
+      res.status(404).json({ message: "Offering not found" });
+      return;
+    }
+
+    const rawQuestions = Array.isArray(req.body?.questions) ? req.body.questions : [];
+    if (rawQuestions.length === 0) {
+      res.status(400).json({ message: "questions array is required" });
+      return;
+    }
+
+    const normalized = rawQuestions
+      .map((q: any) => {
+        const questionText = typeof q?.questionText === "string" ? q.questionText.trim() : "";
+        const questionType = typeof q?.questionType === "string" ? q.questionType : "";
+        const options = Array.isArray(q?.mcqOptions) ? q.mcqOptions : [];
+        return {
+          questionText,
+          questionType,
+          mcqOptions: options,
+        };
+      })
+      .filter((q: any) => q.questionText.length > 0);
+
+    if (normalized.length === 0) {
+      res.status(400).json({ message: "At least one non-empty question is required" });
+      return;
+    }
+
+    for (const q of normalized) {
+      if (q.questionType !== "text" && q.questionType !== "mcq") {
+        res.status(400).json({ message: "questionType must be 'text' or 'mcq'" });
+        return;
+      }
+      if (q.questionType === "mcq") {
+        const cleanedOptions = q.mcqOptions
+          .filter((opt: any) => typeof opt === "string")
+          .map((opt: string) => opt.trim())
+          .filter((opt: string) => opt.length > 0);
+        if (cleanedOptions.length === 0) {
+          res.status(400).json({ message: "MCQ questions must include at least one option" });
+          return;
+        }
+        q.mcqOptions = cleanedOptions;
+      } else {
+        q.mcqOptions = null;
+      }
+    }
+
+    const programType =
+      offering.programType === "cohort"
+        ? Prisma.AssessmentAudience.cohort
+        : offering.programType === "ondemand"
+        ? Prisma.AssessmentAudience.ondemand
+        : Prisma.AssessmentAudience.workshop;
+
+    const maxExisting = await prisma.assessmentQuestion.aggregate({
+      where: { offeringId },
+      _max: { questionNumber: true },
+    });
+    const startNumber = maxExisting._max.questionNumber ?? 0;
+
+    const created: {
+      questionId: string;
+      questionNumber: number;
+      questionText: string;
+      questionType: string;
+      mcqOptions: unknown;
+      isActive: boolean;
+      createdAt: Date;
+    }[] = [];
+
+    for (let i = 0; i < normalized.length; i += 1) {
+      const q = normalized[i];
+      const record = await prisma.assessmentQuestion.create({
+        data: {
+          offeringId,
+          programType,
+          questionNumber: startNumber + i + 1,
+          questionText: q.questionText,
+          questionType: q.questionType,
+          mcqOptions: q.mcqOptions,
+          isActive: true,
+        },
+        select: {
+          questionId: true,
+          questionNumber: true,
+          questionText: true,
+          questionType: true,
+          mcqOptions: true,
+          isActive: true,
+          createdAt: true,
+        },
+      });
+      created.push(record);
+    }
+
+    res.status(201).json({ questions: created });
+  }),
+);
+
+tutorsRouter.patch(
+  "/:courseId/offerings/:offeringId/assessment-questions/:questionId",
+  requireAuth,
+  requireTutor,
+  asyncHandler(async (req, res) => {
+    const auth = (req as AuthenticatedRequest).auth;
+    const { courseId, offeringId, questionId } = req.params;
+    if (!auth) {
+      res.status(401).json({ message: "Unauthorized" });
+      return;
+    }
+
+    const allowed = await isTutorForCourse(auth.userId, courseId);
+    if (!allowed) {
+      res.status(403).json({ message: "Tutor is not assigned to this course" });
+      return;
+    }
+
+    const offering = await prisma.courseOffering.findUnique({
+      where: { offeringId },
+      select: { offeringId: true, courseId: true },
+    });
+
+    if (!offering || offering.courseId !== courseId) {
+      res.status(404).json({ message: "Offering not found" });
+      return;
+    }
+
+    const existing = await prisma.assessmentQuestion.findUnique({
+      where: { questionId },
+      select: { questionId: true, offeringId: true, isActive: true },
+    });
+
+    if (!existing || existing.offeringId !== offeringId) {
+      res.status(404).json({ message: "Question not found" });
+      return;
+    }
+
+    if (!existing.isActive) {
+      res.status(200).json({ question: existing });
+      return;
+    }
+
+    const updated = await prisma.assessmentQuestion.update({
+      where: { questionId },
+      data: { isActive: false },
+      select: {
+        questionId: true,
+        questionNumber: true,
+        questionText: true,
+        questionType: true,
+        mcqOptions: true,
+        isActive: true,
+        createdAt: true,
+      },
+    });
+
+    res.status(200).json({ question: updated });
   }),
 );
 
