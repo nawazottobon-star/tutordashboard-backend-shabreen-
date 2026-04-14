@@ -159,6 +159,35 @@ export async function approveTutorApplication(applicationId: string) {
     `;
     const courseId = courseResult[0]?.course_id;
 
+    // Bridge: ensure a course_submission exists for Course Approval (submissionId = courseId)
+    if (courseId && tutorId) {
+      try {
+        const existingSubmission = await prisma.courseSubmission.findUnique({
+          where: { submissionId: courseId },
+          select: { submissionId: true },
+        });
+
+        if (!existingSubmission) {
+          await prisma.courseSubmission.create({
+            data: {
+              submissionId: courseId,
+              tutorId,
+              courseName: courseTitle,
+              description: courseDescription,
+              targetAudience: application.targetAudience ?? null,
+              category: (application as any).expertiseArea || "General",
+              submissionMode: "simple",
+              moduleCount: 1,
+              status: "pending_review",
+            },
+          });
+        }
+      } catch (err: any) {
+        console.error("[AdminService] Course submission bridge failed:", err?.message || err);
+        return { status: 500, message: `Course submission bridge failed: ${err?.message || 'Check database constraints'}` };
+      }
+    }
+
     // Link Tutor to Course
     if (courseId && tutorId) {
       console.log(`[AdminService] Linking tutor ${tutorId} to course ${courseId}`);

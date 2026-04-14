@@ -35,6 +35,10 @@ model User {
   cpConversations  CP_ConversationMember[]
   cpMessages       CP_Message[]
   cpMessageSeen    CP_MessageSeen[]
+  cpMessageReactions cp_message_reaction[]
+  cpPollVotes        cp_poll_vote[]
+  cpMessageDeleted   cp_message_deleted_for_user[]
+  auditMessagesSent   CourseAuditMessage[]
 
   @@map("users")
 }
@@ -64,6 +68,14 @@ enum RagChatRole {
   user
   assistant
   system
+}
+
+enum DraftLearningArtifactType {
+  simulation
+  tutor_prompt
+  tutor_followup_prompt
+  cold_call_prompt
+  cohort_project
 }
 
 model Course {
@@ -98,6 +110,10 @@ model Course {
   offerings      CourseOffering[]
   draftTopics    DraftTopics[]
   draftTopicAssets DraftTopicContentAsset[]
+  draftQuizSets  DraftQuizSet[]
+  draftOfferingConfigs DraftOfferingConfig[]
+  draftLearningArtifacts DraftLearningArtifact[]
+  topicContentAssets TopicContentAsset[]
 
   @@map("courses")
 }
@@ -119,19 +135,26 @@ model CartItem {
 model Cohort {
   cohortId  String   @id @default(dbgenerated("gen_random_uuid()")) @map("cohort_id") @db.Uuid
   courseId  String   @map("course_id") @db.Uuid
+  offeringId String? @map("offering_id") @db.Uuid
   name      String   @map("name")
   isActive  Boolean  @default(true) @map("is_active")
   startsAt  DateTime? @map("starts_at")
   endsAt    DateTime? @map("ends_at")
+  registrationOpenAt  DateTime? @map("registration_open_at")
+  registrationCloseAt DateTime? @map("registration_close_at")
+  seatLimit           Int?      @map("seat_limit")
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @updatedAt @map("updated_at")
   course    Course   @relation(fields: [courseId], references: [courseId], onDelete: Cascade)
+  offering  CourseOffering? @relation(fields: [offeringId], references: [offeringId], onDelete: SetNull)
   members   CohortMember[]
+  registrations Registration[]
   batchProjects CohortBatchProject[]
   coldCallMessages ColdCallMessage[]
   cpConversations  CP_Conversation[]
 
   @@index([courseId], map: "idx_cohort_course")
+  @@index([offeringId], map: "idx_cohort_offering")
   @@map("cohorts")
 }
 
@@ -279,6 +302,7 @@ model Topic {
   simulation  SimulationExercise?
   activityEvents LearnerActivityEvent[]
   ragChatSessions RagChatSession[]
+  contentAssets TopicContentAsset[]
 
   @@unique([courseId, moduleNo, topicNumber], map: "uq_topic_per_module")
   @@map("topics")
@@ -302,9 +326,102 @@ model DraftTopics {
   pptUrl               String?                 @map("ppt_url")
   course               Course                  @relation(fields: [courseId], references: [courseId], onDelete: Cascade)
   assets               DraftTopicContentAsset[]
+  quizSets             DraftQuizSet[]
+  learningArtifacts    DraftLearningArtifact[]
 
   @@unique([courseId, moduleNo, topicNumber], map: "uq_draft_topic_per_module")
   @@map("draft_topics")
+}
+
+model DraftQuizSet {
+  draftQuizSetId       String      @id @default(dbgenerated("gen_random_uuid()")) @map("draft_quiz_set_id") @db.Uuid
+  courseId             String      @map("course_id") @db.Uuid
+  draftTopicId         String      @map("draft_topic_id") @db.Uuid
+  title                String?
+  subtitle             String?
+  instructions         String?
+  isRequired           Boolean     @default(true) @map("is_required")
+  passThresholdPercent Int         @default(70) @map("pass_threshold_percent")
+  timeLimitSeconds     Int         @default(60) @map("time_limit_seconds")
+  questionCount        Int         @default(0) @map("question_count")
+  questionsJson        Json        @default("[]") @map("questions_json")
+  isActive             Boolean     @default(true) @map("is_active")
+  metadataJson         Json        @default("{}") @map("metadata_json")
+  createdBy            String?     @map("created_by") @db.Uuid
+  updatedBy            String?     @map("updated_by") @db.Uuid
+  createdAt            DateTime    @default(now()) @map("created_at")
+  updatedAt            DateTime    @updatedAt @map("updated_at")
+  course               Course      @relation(fields: [courseId], references: [courseId], onDelete: Cascade)
+  draftTopic           DraftTopics @relation(fields: [draftTopicId], references: [topicId], onDelete: Cascade)
+
+  @@unique([draftTopicId], map: "uq_draft_quiz_sets_topic")
+  @@index([courseId], map: "idx_draft_quiz_sets_course")
+  @@index([draftTopicId], map: "idx_draft_quiz_sets_topic")
+  @@map("draft_quiz_sets")
+}
+
+model DraftOfferingConfig {
+  draftOfferingConfigId  String      @id @default(dbgenerated("gen_random_uuid()")) @map("draft_offering_config_id") @db.Uuid
+  courseId               String      @map("course_id") @db.Uuid
+  programType            ProgramType @map("program_type")
+  title                  String
+  description            String?
+  isActive               Boolean     @default(true) @map("is_active")
+  priceCents             Int         @default(0) @map("price_cents")
+  applicationRequired    Boolean     @default(false) @map("application_required")
+  assessmentRequired     Boolean     @default(false) @map("assessment_required")
+  seatLimit              Int?        @map("seat_limit")
+  waitlistEnabled        Boolean     @default(true) @map("waitlist_enabled")
+  assessmentIntroTitle   String?     @map("assessment_intro_title")
+  assessmentIntroText    String?     @map("assessment_intro_text")
+  assessmentQuestionsJson Json       @default("[]") @map("assessment_questions_json")
+  settingsJson           Json        @default("{}") @map("settings_json")
+  metadataJson           Json        @default("{}") @map("metadata_json")
+  createdBy              String?     @map("created_by") @db.Uuid
+  updatedBy              String?     @map("updated_by") @db.Uuid
+  createdAt              DateTime    @default(now()) @map("created_at")
+  updatedAt              DateTime    @updatedAt @map("updated_at")
+  course                 Course      @relation(fields: [courseId], references: [courseId], onDelete: Cascade)
+
+  @@unique([courseId, programType, title], map: "uq_draft_offering_configs_course_program_title")
+  @@index([courseId], map: "idx_draft_offering_configs_course")
+  @@index([courseId, programType], map: "idx_draft_offering_configs_program_type")
+  @@map("draft_offering_configs")
+}
+
+model DraftLearningArtifact {
+  draftArtifactId    String                    @id @default(dbgenerated("gen_random_uuid()")) @map("draft_artifact_id") @db.Uuid
+  courseId           String                    @map("course_id") @db.Uuid
+  draftTopicId       String?                   @map("draft_topic_id") @db.Uuid
+  moduleNo           Int?                      @map("module_no")
+  artifactType       DraftLearningArtifactType @map("artifact_type")
+  parentArtifactId   String?                   @map("parent_artifact_id") @db.Uuid
+  batchNo            Int?                      @map("batch_no")
+  programType        ProgramType?              @map("program_type")
+  displayOrder       Int                       @default(0) @map("display_order")
+  title              String?
+  promptText         String?                   @map("prompt_text")
+  helperText         String?                   @map("helper_text")
+  answerText         String?                   @map("answer_text")
+  payloadJson        Json                      @default("{}") @map("payload_json")
+  settingsJson       Json                      @default("{}") @map("settings_json")
+  metadataJson       Json                      @default("{}") @map("metadata_json")
+  isActive           Boolean                   @default(true) @map("is_active")
+  createdBy          String?                   @map("created_by") @db.Uuid
+  updatedBy          String?                   @map("updated_by") @db.Uuid
+  createdAt          DateTime                  @default(now()) @map("created_at")
+  updatedAt          DateTime                  @updatedAt @map("updated_at")
+  course             Course                    @relation(fields: [courseId], references: [courseId], onDelete: Cascade)
+  draftTopic         DraftTopics?              @relation(fields: [draftTopicId], references: [topicId], onDelete: Cascade)
+  parentArtifact     DraftLearningArtifact?    @relation("DraftLearningArtifactParent", fields: [parentArtifactId], references: [draftArtifactId], onDelete: Cascade)
+  childArtifacts     DraftLearningArtifact[]   @relation("DraftLearningArtifactParent")
+
+  @@index([courseId], map: "idx_draft_learning_artifacts_course")
+  @@index([draftTopicId], map: "idx_draft_learning_artifacts_topic")
+  @@index([artifactType], map: "idx_draft_learning_artifacts_type")
+  @@index([courseId, artifactType], map: "idx_draft_learning_artifacts_course_type")
+  @@index([parentArtifactId], map: "idx_draft_learning_artifacts_parent")
+  @@map("draft_learning_artifacts")
 }
 
 model DraftTopicContentAsset {
@@ -325,6 +442,26 @@ model DraftTopicContentAsset {
   @@index([contentKey], map: "idx_draft_topic_content_assets_key")
   @@index([topicId], map: "idx_draft_topic_content_assets_topic")
   @@map("draft_topic_content_assets")
+}
+
+model TopicContentAsset {
+  assetId     String                   @id @default(dbgenerated("gen_random_uuid()")) @map("asset_id") @db.Uuid
+  topicId     String                   @map("topic_id") @db.Uuid
+  courseId    String                   @map("course_id") @db.Uuid
+  contentKey  String                   @map("content_key")
+  contentType String                   @map("content_type")
+  personaKey  LearnerPersonaProfileKey? @map("persona_key")
+  payload     Json                     @map("payload")
+  createdAt   DateTime                 @default(now()) @map("created_at")
+  updatedAt   DateTime                 @default(now()) @map("updated_at")
+  course      Course                   @relation(fields: [courseId], references: [courseId], onDelete: Cascade)
+  topic       Topic                    @relation(fields: [topicId], references: [topicId], onDelete: Cascade)
+
+  @@unique([topicId, contentKey, personaKey], map: "uq_topic_content_assets_topic_key_persona")
+  @@index([courseId], map: "idx_topic_content_assets_course")
+  @@index([contentKey], map: "idx_topic_content_assets_key")
+  @@index([topicId], map: "idx_topic_content_assets_topic")
+  @@map("topic_content_assets")
 }
 
 model TopicProgress {
@@ -537,6 +674,7 @@ model CourseSubmission {
   requiresApiKey     Boolean                @default(false) @map("requires_api_key")
   courseObjectives   String?                @map("course_objectives")
   submissionMode     String                 @default("simple") @map("submission_mode")
+  programType        String                 @default("ondemand") @map("program_type")
   moduleCount        Int                    @default(1) @map("module_count")
   uploadedDocuments  Json                   @default("[]") @map("uploaded_documents")
   videoLinks         Json                   @default("[]") @map("video_links")
@@ -557,6 +695,7 @@ model CourseSubmission {
 
   tutor              Tutor                  @relation(fields: [tutorId], references: [tutorId], onDelete: Cascade)
   reviewer           User?                  @relation(fields: [reviewedBy], references: [userId], onDelete: SetNull)
+  auditMessages      CourseAuditMessage[]
 
   @@index([tutorId], map: "idx_course_submissions_tutor")
   @@index([status], map: "idx_course_submissions_status")
@@ -661,6 +800,7 @@ model CourseOffering {
   workshopSessions    WorkshopSession[]
   questions           AssessmentQuestion[]
   registrations       Registration[]
+  cohorts             Cohort[]
 
   @@unique([courseId, programType, title])
   @@map("course_offerings")
@@ -684,6 +824,7 @@ model AssessmentQuestion {
 model Registration {
   registrationId       String         @id @default(dbgenerated("gen_random_uuid()")) @map("registration_id") @db.Uuid
   offeringId           String         @map("offering_id") @db.Uuid
+  cohortId             String?        @map("cohort_id") @db.Uuid
   userId               String?        @map("user_id") @db.Uuid
   fullName             String         @map("full_name")
   email                String         @map("email")
@@ -703,6 +844,7 @@ model Registration {
   updatedAt            DateTime       @updatedAt @map("updated_at")
   sessionId            String?        @map("session_id") @db.Uuid
   offering             CourseOffering @relation(fields: [offeringId], references: [offeringId], onDelete: Cascade)
+  cohort               Cohort?        @relation(fields: [cohortId], references: [cohortId], onDelete: SetNull)
   user                 User?          @relation(fields: [userId], references: [userId], onDelete: SetNull)
   session              WorkshopSession? @relation(fields: [sessionId], references: [sessionId], onDelete: SetNull)
 
@@ -780,12 +922,19 @@ model CP_Message {
   isEdited       Boolean         @default(false) @map("is_edited")
   isDeleted      Boolean         @default(false) @map("is_deleted")
   pollData       Json?           @map("poll_data")
+  attachments    Json?           @map("attachments")
+  replyToId      String?         @map("reply_to_id") @db.Uuid
   createdAt      DateTime        @default(now()) @map("created_at")
   updatedAt      DateTime        @updatedAt @map("updated_at")
 
   conversation   CP_Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
   sender         User            @relation(fields: [senderId], references: [userId], onDelete: Cascade)
   seenBy         CP_MessageSeen[] @relation("LastSeenMessage")
+  replyTo        CP_Message?     @relation("MessageReplies", fields: [replyToId], references: [id], onDelete: SetNull)
+  replies        CP_Message[]    @relation("MessageReplies")
+  reactions      cp_message_reaction[]
+  pollVotes      cp_poll_vote[]
+  deletedFor     cp_message_deleted_for_user[]
 
   @@index([conversationId, createdAt], map: "idx_cp_message_conversation_time")
   @@map("cp_messages")
@@ -804,4 +953,65 @@ model CP_MessageSeen {
 
   @@unique([conversationId, userId], map: "uq_cp_message_seen_user")
   @@map("cp_message_seen")
+}
+
+model cp_message_reaction {
+  id        String     @id @default(dbgenerated("gen_random_uuid()")) @map("id") @db.Uuid
+  messageId String     @map("message_id") @db.Uuid
+  userId    String     @map("user_id") @db.Uuid
+  emoji     String     @map("emoji")
+  createdAt DateTime   @default(now()) @map("created_at")
+
+  message   CP_Message @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  user      User       @relation(fields: [userId], references: [userId], onDelete: Cascade)
+
+  @@unique([messageId, userId, emoji], map: "uq_cp_message_reaction")
+  @@map("cp_message_reactions")
+}
+
+model cp_poll_vote {
+  id          String     @id @default(dbgenerated("gen_random_uuid()")) @map("id") @db.Uuid
+  messageId   String     @map("message_id") @db.Uuid
+  userId      String     @map("user_id") @db.Uuid
+  optionIndex Int        @map("option_index")
+  createdAt   DateTime   @default(now()) @map("created_at")
+
+  message     CP_Message @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  user        User       @relation(fields: [userId], references: [userId], onDelete: Cascade)
+
+  @@unique([messageId, userId, optionIndex], map: "uq_cp_poll_vote")
+  @@map("cp_poll_votes")
+}
+
+model cp_message_deleted_for_user {
+  id        String     @id @default(dbgenerated("gen_random_uuid()")) @map("id") @db.Uuid
+  messageId String     @map("message_id") @db.Uuid
+  userId    String     @map("user_id") @db.Uuid
+  createdAt DateTime   @default(now()) @map("created_at")
+
+  message   CP_Message @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  user      User       @relation(fields: [userId], references: [userId], onDelete: Cascade)
+
+  @@unique([messageId, userId], map: "uq_cp_message_deleted_user")
+  @@map("cp_message_deleted_for_user")
+}
+
+model CourseAuditMessage {
+  id           String   @id @default(dbgenerated("gen_random_uuid()")) @map("id") @db.Uuid
+  
+  submissionId String   @map("submission_id") @db.Uuid
+  submission   CourseSubmission @relation(fields: [submissionId], references: [submissionId], onDelete: Cascade)
+
+  senderId     String   @map("sender_id") @db.Uuid
+  sender       User     @relation(fields: [senderId], references: [userId], onDelete: Cascade)
+  senderRole   String   @map("sender_role") // "Tutor" | "Admin"
+  
+  type         String   @default("standard")
+  text         String?  @map("text")
+  tasks        Json?    // JSONB: [{location, text, completed, verified, reason}]
+  
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  @@index([submissionId])
+  @@map("course_audit_messages")
 }

@@ -34,6 +34,7 @@ const submissionSchema = z.object({
   submissionMode: z.string().default("simple"),
   structuredCurriculum: z.any().optional(),
   status: z.enum(["draft", "pending_review", "accepted", "rejected"]).default("draft"),
+  programType: z.enum(["cohort", "ondemand", "workshop"]).default("ondemand"),
 });
 
 courseSubmissionsRouter.post(
@@ -97,6 +98,7 @@ courseSubmissionsRouter.post(
         videoLinks: payload.videoLinks,
         structuredCurriculum: payload.structuredCurriculum,
         status: payload.status,
+        programType: payload.programType,
       }
     });
 
@@ -133,6 +135,117 @@ courseSubmissionsRouter.get(
     });
 
     res.json({ submissions });
+  })
+);
+
+const isUuid = (value: string) =>
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
+
+courseSubmissionsRouter.get(
+  "/:submissionId/review-data",
+  requireAuth,
+  requireTutor,
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    const userId = req.auth?.userId;
+    const { submissionId } = req.params;
+
+    if (!isUuid(submissionId)) {
+      res.status(400).json({ message: "Invalid submissionId" });
+      return;
+    }
+
+    const tutor = await prisma.tutor.findUnique({ where: { userId } });
+    if (!tutor) {
+      res.status(404).json({ message: "Tutor profile not found" });
+      return;
+    }
+
+    const submission = await prisma.courseSubmission.findUnique({
+      where: { submissionId },
+      select: { tutorId: true, courseName: true }
+    });
+
+    if (!submission) {
+      res.status(404).json({ message: "Submission not found" });
+      return;
+    }
+
+    // Ownership check
+    if (submission.tutorId !== tutor.tutorId) {
+      res.status(403).json({ message: "Forbidden: You do not own this submission" });
+      return;
+    }
+
+    try {
+      const topics = await prisma.draftTopics.findMany({
+        where: { courseId: submissionId },
+        orderBy: [{ moduleNo: "asc" }, { topicNumber: "asc" }],
+      });
+
+      const assets = await prisma.draftTopicContentAsset.findMany({
+        where: { courseId: submissionId },
+        include: { topic: { select: { moduleNo: true, topicNumber: true } } }
+      });
+
+      res.status(200).json({
+        courseName: submission.courseName,
+        topics,
+        assets: assets.map((asset) => ({
+          topicId: asset.topicId,
+          moduleNo: asset.topic?.moduleNo ?? 1,
+          topicNumber: asset.topic?.topicNumber ?? 1,
+          contentKey: asset.contentKey,
+          contentType: asset.contentType,
+          personaKey: asset.personaKey,
+          payload: asset.payload,
+        })),
+      });
+    } catch (error) {
+      res.status(500).json({ message: "Failed to fetch review data", error });
+    }
+  })
+);
+
+courseSubmissionsRouter.post(
+  "/:submissionId/approve",
+  requireAuth,
+  requireTutor,
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    const userId = req.auth?.userId;
+    const { submissionId } = req.params;
+
+    if (!isUuid(submissionId)) {
+      res.status(400).json({ message: "Invalid submissionId" });
+      return;
+    }
+
+    const tutor = await prisma.tutor.findUnique({ where: { userId } });
+    if (!tutor) {
+      res.status(404).json({ message: "Tutor profile not found" });
+      return;
+    }
+
+    const submission = await prisma.courseSubmission.findUnique({
+      where: { submissionId },
+      select: { tutorId: true }
+    });
+
+    if (!submission) {
+      res.status(404).json({ message: "Submission not found" });
+      return;
+    }
+
+    if (submission.tutorId !== tutor.tutorId) {
+      res.status(403).json({ message: "Forbidden: You do not own this submission" });
+      return;
+    }
+
+    await prisma.courseSubmission.update({
+      where: { submissionId },
+      data: { status: "approved" } // Use 'approved' to match Hub visibility logic
+    });
+
+    res.status(200).json({ message: "Submission approved successfully" });
   })
 );
 

@@ -1,5 +1,7 @@
 import express from "express";
 import type { Express } from "express";
+import path from "path";
+import { fileURLToPath } from "url";
 import cookieParser from "cookie-parser";
 import cors from "cors";
 import { healthRouter } from "./routes/health.js";
@@ -19,11 +21,16 @@ import { publicWorkshopsRouter } from "./routes/publicWorkshops.js";
 import { coldCallRouter } from "./routes/coldCall.js";
 import { aiRouter } from "./routes/ai.js";
 import { messageRouter } from "./routes/messageRoutes.js";
+import { auditLogRouter } from "./routes/auditLog.js";
+
 
 export function createApp(): Express {
   const app = express();
-
-  const allowedOrigins = [...env.frontendAppUrls, 'http://localhost:5174', 'http://localhost:5175', 'http://localhost:5176'];
+  
+  const __filename = fileURLToPath(import.meta.url);
+  const __dirname = path.dirname(__filename);
+  
+  const allowedOrigins = [...env.frontendAppUrls, 'http://localhost:5174', 'http://localhost:5175', 'http://localhost:5176', 'http://localhost:6710'];
   const corsOptions: cors.CorsOptions = {
     origin: (origin: string | undefined, callback: (err: Error | null, allow?: boolean) => void) => {
       if (!origin) {
@@ -43,6 +50,9 @@ export function createApp(): Express {
 
   app.use(cors(corsOptions));
   app.options("*", cors(corsOptions));
+  
+  // Serve uploaded files statically
+  app.use("/uploads", express.static(path.join(__dirname, "../uploads")));
   app.use(cookieParser());
   app.use(express.json());
   app.use(express.urlencoded({ extended: false }));
@@ -80,6 +90,7 @@ export function createApp(): Express {
   apiRouter.use("/cold-call", coldCallRouter);
   apiRouter.use("/ai", aiRouter);
   apiRouter.use("/messaging", messageRouter);
+  apiRouter.use("/audit-log", auditLogRouter);
   app.use("/api", apiRouter);
 
   app.use((err: Error, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
