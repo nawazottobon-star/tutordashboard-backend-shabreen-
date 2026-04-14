@@ -188,7 +188,15 @@ function formatMessage(msg: any): any {
     poll_question: msg.pollData?.question || "",
     poll_options: msg.pollData?.options || [],
     allow_multiple_answers: msg.pollData?.allowMultiple || false,
-    attachments: msg.attachments,
+    attachments: Array.isArray(msg.attachments) ? (msg.attachments as any[]).map((att: any) => {
+      if (att.drive_item_id) {
+        return {
+          ...att,
+          url: `/api/messaging/attachments/${att.drive_item_id}/content`
+        };
+      }
+      return att;
+    }) : null,
     reply_to_id: msg.replyToId,
     replied_message_content: msg.replyTo?.content,
     replied_message_sender_name: msg.replyTo?.sender?.fullName,

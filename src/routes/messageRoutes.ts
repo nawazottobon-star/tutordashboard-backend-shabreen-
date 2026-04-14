@@ -2,9 +2,68 @@ import express from "express";
 import { asyncHandler } from "../shared/utils/asyncHandler.js";
 import { requireAuth, type AuthenticatedRequest } from "../middleware/requireAuth.js";
 import * as messageService from "../services/messageService.js";
+import { Readable } from "stream";
+import { pipeline } from "stream/promises";
+import multer from "multer";
+import { uploadFileToOneDrive, getDownloadUrl } from "../services/oneDriveService.js";
 
 export const messageRouter = express.Router();
 
+/**
+ * PUBLIC ATTACHMENT PROXY
+ * This route is placed BEFORE requireAuth so <img> and <iframe> can load it
+ */
+messageRouter.get(
+  "/attachments/:driveItemId/content",
+  asyncHandler(async (req, res) => {
+    const { driveItemId } = req.params;
+    try {
+      console.log(`[Proxy] Requesting download for: ${driveItemId}`);
+      const { downloadUrl, name } = await getDownloadUrl(driveItemId);
+      
+      const response = await fetch(downloadUrl);
+      if (!response.ok) {
+        throw new Error(`Failed to fetch from OneDrive: ${response.statusText}`);
+      }
+
+      // 1. Capture and Normalize Headers
+      const contentType = response.headers.get("Content-Type") || "application/octet-stream";
+      const contentLength = response.headers.get("Content-Length");
+
+      res.setHeader("Content-Type", contentType);
+      if (contentLength) res.setHeader("Content-Length", contentLength);
+      
+      // 2. Set Content-Disposition to ensure correct filename and inline preview
+      // 'inline' allows browsers like Chrome to use their built-in PDF viewer
+      const encodedName = encodeURIComponent(name);
+      res.setHeader("Content-Disposition", `inline; filename="${encodedName}"; filename*=UTF-8''${encodedName}`);
+
+      // 3. Stream body using pipeline for robust cleanup
+      if (response.body) {
+        console.log(`[Proxy] Starting stream for: ${name} (${contentLength} bytes)`);
+        // @ts-ignore - ReadableStream to Readable
+        const nodeStream = Readable.fromWeb(response.body);
+        
+        await pipeline(nodeStream, res);
+        console.log(`[Proxy] Stream completed successfully for: ${name}`);
+      } else {
+        console.warn(`[Proxy] No body returned for: ${name}`);
+        res.status(404).end();
+      }
+    } catch (err: any) {
+      console.error("[Proxy] Attachment error:", err);
+      // Only send error JSON if headers haven't been sent yet
+      if (!res.headersSent) {
+        res.status(502).json({
+          message: "Failed to fetch attachment content",
+          detail: err?.message ?? "Unknown error",
+        });
+      }
+    }
+  }),
+);
+
+// ── AUTHENTICATED ROUTES START HERE ──
 messageRouter.use(requireAuth);
  
 messageRouter.get(
@@ -122,13 +181,11 @@ messageRouter.get(
   }),
 );
 
-// Added Group Management
 messageRouter.put(
   "/conversations/:conversationId/rename",
   asyncHandler(async (req, res) => {
     const { conversationId } = req.params;
     const { newName } = req.body;
-    // Real implementation would verify user is admin in getOrCreateCohortBroadcast etc.
     const conversation = await messageService.prisma.cP_Conversation.update({
       where: { id: conversationId },
       data: { title: newName }
@@ -147,13 +204,12 @@ messageRouter.post(
   })
 );
 
-import multer from "multer";
-import { uploadFileToOneDrive } from "../services/oneDriveService.js";
-
+// ── FILE UPLOAD HANDLING ──
 const MAX_FILE_SIZE = 20 * 1024 * 1024;
 const ALLOWED_MIME_TYPES = new Set([
   "application/pdf",
   "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  "application/msword",
   "text/plain",
   "image/png",
   "image/jpeg",
@@ -162,7 +218,6 @@ const ALLOWED_MIME_TYPES = new Set([
 ]);
 
 const storage = multer.memoryStorage();
-
 const upload = multer({
   storage,
   limits: { fileSize: MAX_FILE_SIZE },

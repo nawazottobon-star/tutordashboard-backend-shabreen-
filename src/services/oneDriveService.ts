@@ -107,6 +107,41 @@ async function createAnonymousShareLink(itemId: string) {
   return payload.link?.webUrl ?? null;
 }
 
+export async function getDownloadUrl(itemId: string): Promise<{ downloadUrl: string, name: string }> {
+  if (!USER_ID) {
+    throw new Error("USER_ID is missing");
+  }
+
+  const token = await getAccessToken();
+  const url = `${GRAPH_BASE_URL}/users/${encodeURIComponent(USER_ID)}/drive/items/${encodeURIComponent(itemId)}`;
+
+  const response = await fetch(url, {
+    headers: {
+      Authorization: `Bearer ${token}`,
+    },
+  });
+
+  if (!response.ok) {
+    const text = await response.text().catch(() => "");
+    throw new Error(`OneDrive get item failed: ${response.status} ${text}`);
+  }
+
+  const item = (await response.json()) as { 
+    "@microsoft.graph.downloadUrl"?: string;
+    name?: string;
+  };
+  const downloadUrl = item["@microsoft.graph.downloadUrl"];
+
+  if (!downloadUrl) {
+    throw new Error("No download URL returned by OneDrive for this item.");
+  }
+
+  return { 
+    downloadUrl, 
+    name: item.name || "attachment" 
+  };
+}
+
 export async function uploadFileToOneDrive(
   buffer: Buffer,
   fileName: string,
@@ -123,24 +158,47 @@ export async function uploadFileToOneDrive(
   const drivePath = `/${ROOT_FOLDER}/${conversationId}/${finalName}`;
   const encodedPath = drivePath.split("/").map(encodeURIComponent).join("/");
 
-  const url = `${GRAPH_BASE_URL}/users/${encodeURIComponent(USER_ID)}/drive/root:${encodedPath}:/content`;
   const token = await getAccessToken();
 
-  const response = await fetch(url, {
-    method: "PUT",
+  // 1. Create Upload Session (Works for any size, replaces simple PUT)
+  const sessionUrl = `${GRAPH_BASE_URL}/users/${encodeURIComponent(USER_ID)}/drive/root:${encodedPath}:/createUploadSession`;
+  const sessionResponse = await fetch(sessionUrl, {
+    method: "POST",
     headers: {
       Authorization: `Bearer ${token}`,
-      "Content-Type": mimeType,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      item: {
+        "@microsoft.graph.conflictBehavior": "rename",
+        name: finalName,
+      },
+    }),
+  });
+
+  if (!sessionResponse.ok) {
+    const text = await sessionResponse.text().catch(() => "");
+    throw new Error(`OneDrive session creation failed: ${sessionResponse.status} ${text}`);
+  }
+
+  const { uploadUrl } = (await sessionResponse.json()) as { uploadUrl: string };
+
+  // 2. Upload file content (Single chunk for now as we have the full buffer in memory)
+  const uploadResponse = await fetch(uploadUrl, {
+    method: "PUT",
+    headers: {
+      "Content-Length": buffer.length.toString(),
+      "Content-Range": `bytes 0-${buffer.length - 1}/${buffer.length}`,
     },
     body: buffer,
   });
 
-  if (!response.ok) {
-    const text = await response.text().catch(() => "");
-    throw new Error(`OneDrive upload failed: ${response.status} ${text}`);
+  if (!uploadResponse.ok) {
+    const text = await uploadResponse.text().catch(() => "");
+    throw new Error(`OneDrive chunk upload failed: ${uploadResponse.status} ${text}`);
   }
 
-  const item = (await response.json()) as {
+  const item = (await uploadResponse.json()) as {
     id?: string;
     name?: string;
     size?: number;
@@ -151,10 +209,16 @@ export async function uploadFileToOneDrive(
   const webUrl = item.webUrl ?? "";
   let shareUrl = webUrl;
 
+  // 3. Create Share Link (Handle potential tenant policy failures gracefully)
   if (itemId) {
-    const shared = await createAnonymousShareLink(itemId);
-    if (shared) {
-      shareUrl = shared;
+    try {
+      const shared = await createAnonymousShareLink(itemId);
+      if (shared) {
+        shareUrl = shared;
+      }
+    } catch (shareErr: any) {
+      console.warn("[OneDrive] Anonymous sharing link failed (likely blocked by tenant policy). Falling back to webUrl.", shareErr.message);
+      // We don't throw here so the upload still counts as successful
     }
   }
 
