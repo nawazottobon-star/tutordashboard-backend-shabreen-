@@ -20,6 +20,8 @@ import {
   checkTutorHasCourses,
   getTutorCourses,
   isTutorForCourse,
+  getTutorProfile,
+  updateTutorProfile,
 } from "../services/tutorProfileService.js";
 import {
   getCourseCohorts,
@@ -115,7 +117,102 @@ tutorsRouter.get(
     res.status(200).json({ courses });
   }),
 );
- 
+
+// ---------------------------------------------------------------------------
+// GET /me/profile — fetch tutor identity data for the Profile Page
+// ---------------------------------------------------------------------------
+tutorsRouter.get(
+  "/me/profile",
+  requireAuth,
+  requireTutor,
+  asyncHandler(async (req, res) => {
+    const auth = (req as AuthenticatedRequest).auth;
+    if (!auth) {
+      res.status(401).json({ message: "Unauthorized" });
+      return;
+    }
+
+    const profile = await getTutorProfile(auth.userId);
+    if (!profile) {
+      res.status(404).json({ message: "User not found" });
+      return;
+    }
+
+    res.status(200).json({ profile });
+  }),
+);
+
+// ---------------------------------------------------------------------------
+// PATCH /me/profile — update displayName and/or bio only
+// ---------------------------------------------------------------------------
+tutorsRouter.patch(
+  "/me/profile",
+  requireAuth,
+  requireTutor,
+  asyncHandler(async (req, res) => {
+    const auth = (req as AuthenticatedRequest).auth;
+    if (!auth) {
+      res.status(401).json({ message: "Unauthorized" });
+      return;
+    }
+
+    const { displayName, bio } = req.body ?? {};
+    const updateData: { displayName?: string; bio?: string | null } = {};
+
+    // --- Validate displayName ---
+    if (displayName !== undefined) {
+      if (typeof displayName !== "string" || displayName.trim() === "") {
+        res.status(400).json({ message: "displayName must be a non-empty string" });
+        return;
+      }
+      if (displayName.trim().length < 2) {
+        res.status(400).json({ message: "displayName must be at least 2 characters" });
+        return;
+      }
+      if (displayName.trim().length > 50) {
+        res.status(400).json({ message: "displayName must be at most 50 characters" });
+        return;
+      }
+      updateData.displayName = displayName.trim();
+    }
+
+    // --- Validate bio ---
+    if (bio !== undefined) {
+      if (bio === null) {
+        // Allow explicit null to clear the bio field
+        updateData.bio = null;
+      } else if (typeof bio !== "string") {
+        res.status(400).json({ message: "bio must be a string or null" });
+        return;
+      } else if (bio.trim() === "") {
+        res.status(400).json({ message: "bio cannot be an empty string — send null to clear it" });
+        return;
+      } else if (bio.length > 500) {
+        res.status(400).json({ message: "bio must be at most 500 characters" });
+        return;
+      } else {
+        updateData.bio = bio;
+      }
+    }
+
+    if (Object.keys(updateData).length === 0) {
+      res.status(400).json({ message: "No valid fields to update — provide displayName or bio" });
+      return;
+    }
+
+    const updated = await updateTutorProfile(auth.userId, updateData);
+    if (!updated) {
+      res.status(404).json({ message: "Tutor profile record not found" });
+      return;
+    }
+
+    res.status(200).json({
+      message: "Profile updated successfully",
+      profile: updated,
+    });
+  }),
+);
+
 tutorsRouter.get(
   "/org-users",
   requireAuth,

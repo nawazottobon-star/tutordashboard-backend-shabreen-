@@ -126,3 +126,75 @@ export async function getOrgUsers() {
         role: u.role,
     }));
 }
+
+// ---------------------------------------------------------------------------
+// Profile Page APIs
+// ---------------------------------------------------------------------------
+
+export async function getTutorProfile(userId: string) {
+    const user = await prisma.user.findUnique({
+        where: { userId },
+        select: {
+            userId: true,
+            email: true,
+            phone: true,
+            fullName: true,
+            role: true,
+            createdAt: true,
+            tutorProfile: {
+                select: {
+                    tutorId: true,
+                    displayName: true,
+                    bio: true,
+                    createdAt: true,
+                },
+            },
+        },
+    });
+
+    if (!user) return null;
+
+    return {
+        userId: user.userId,
+        fullName: user.fullName,
+        email: user.email,
+        phone: user.phone ?? null,
+        role: user.role,
+        accountCreatedAt: user.createdAt,
+        tutor: user.tutorProfile
+            ? {
+                  tutorId: user.tutorProfile.tutorId,
+                  displayName: user.tutorProfile.displayName,
+                  bio: user.tutorProfile.bio ?? null,
+                  profileCreatedAt: user.tutorProfile.createdAt,
+              }
+            : {
+                  tutorId: null,
+                  displayName: null,
+                  bio: null,
+                  profileCreatedAt: null,
+              },
+    };
+}
+
+export async function updateTutorProfile(
+    userId: string,
+    data: { displayName?: string; bio?: string | null },
+) {
+    // Verify tutor record exists — we only update, never create here
+    // (creation is handled during the onboarding/login flow)
+    const tutor = await prisma.tutor.findUnique({ where: { userId } });
+    if (!tutor) return null;
+
+    const updateData: { displayName?: string; bio?: string | null } = {};
+    if (data.displayName !== undefined) updateData.displayName = data.displayName;
+    if (data.bio !== undefined) updateData.bio = data.bio;
+
+    await prisma.tutor.update({
+        where: { userId },
+        data: updateData,
+    });
+
+    // Return the full refreshed profile so the frontend needs no extra call
+    return getTutorProfile(userId);
+}
