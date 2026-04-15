@@ -218,10 +218,11 @@ tutorsRouter.get(
       return;
     }
 
+    const includeInactive = req.query.includeInactive === "true";
     const questions = await prisma.assessmentQuestion.findMany({
       where: {
         offeringId,
-        isActive: true,
+        ...(includeInactive ? {} : { isActive: true }),
       },
       orderBy: { questionNumber: "asc" },
       select: {
@@ -409,6 +410,67 @@ tutorsRouter.patch(
     const updated = await prisma.assessmentQuestion.update({
       where: { questionId },
       data: { isActive: false },
+      select: {
+        questionId: true,
+        questionNumber: true,
+        questionText: true,
+        questionType: true,
+        mcqOptions: true,
+        isActive: true,
+        createdAt: true,
+      },
+    });
+
+    res.status(200).json({ question: updated });
+  }),
+);
+
+tutorsRouter.patch(
+  "/:courseId/offerings/:offeringId/assessment-questions/:questionId/restore",
+  requireAuth,
+  requireTutor,
+  asyncHandler(async (req, res) => {
+    const auth = (req as AuthenticatedRequest).auth;
+    const { courseId, offeringId, questionId } = req.params;
+    if (!auth) {
+      res.status(401).json({ message: "Unauthorized" });
+      return;
+    }
+
+    const allowed = await isTutorForCourse(auth.userId, courseId);
+    if (!allowed) {
+      res.status(403).json({ message: "Tutor is not assigned to this course" });
+      return;
+    }
+
+    const offering = await prisma.courseOffering.findUnique({
+      where: { offeringId },
+      select: { offeringId: true, courseId: true },
+    });
+
+    if (!offering || offering.courseId !== courseId) {
+      res.status(404).json({ message: "Offering not found" });
+      return;
+    }
+
+    const existing = await prisma.assessmentQuestion.findUnique({
+      where: { questionId },
+      select: { questionId: true, offeringId: true, isActive: true },
+    });
+
+    if (!existing || existing.offeringId !== offeringId) {
+      res.status(404).json({ message: "Question not found" });
+      return;
+    }
+
+    if (existing.isActive) {
+      res.status(200).json({ question: existing });
+      return;
+    }
+
+    const updated = await prisma.assessmentQuestion.update({
+      where: { questionId },
+      data: { isActive: true },
       select: {
         questionId: true,
         questionNumber: true,
