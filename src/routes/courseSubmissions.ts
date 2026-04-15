@@ -7,6 +7,24 @@ import { requireTutor } from "../middleware/requireRole.js";
 
 const courseSubmissionsRouter = express.Router();
 
+function slugify(value: string): string {
+  return value
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .trim() || "course";
+}
+
+async function ensureUniqueSlug(baseSlug: string, tx: any): Promise<string> {
+  let slug = baseSlug;
+  let counter = 2;
+  while (true) {
+    const existing = await tx.course.findUnique({ where: { slug } });
+    if (!existing) return slug;
+    slug = `${baseSlug}-${counter++}`;
+  }
+}
+
 const fileItemSchema = z.object({
   name: z.string(),
   url: z.string(),
@@ -58,6 +76,16 @@ courseSubmissionsRouter.post(
     }
 
     const payloadResult = submissionSchema.safeParse(req.body);
+
+    console.log("----------------------------------------------------------------");
+    console.log(`[PHANTOM-TRAP] Received POST /api/course-submissions at ${new Date().toISOString()}`);
+    console.log(`[PHANTOM-TRAP] User-Agent: ${req.headers['user-agent']}`);
+    console.log(`[PHANTOM-TRAP] Origin: ${req.headers['origin']}`);
+    console.log(`[PHANTOM-TRAP] Referer: ${req.headers['referer']}`);
+    console.log(`[PHANTOM-TRAP] Auth Header present: ${!!req.headers['authorization']}`);
+    console.log(`[PHANTOM-TRAP] Body: ${JSON.stringify(req.body, null, 2)}`);
+    console.log("----------------------------------------------------------------");
+
     if (!payloadResult.success) {
       res.status(400).json({ 
         message: "Invalid submission data", 
@@ -74,32 +102,78 @@ courseSubmissionsRouter.post(
       return;
     }
 
-    const submission = await prisma.courseSubmission.create({
-      data: {
-        tutorId: tutor.tutorId,
-        courseName: payload.courseName,
-        description: payload.description,
-        targetAudience: payload.targetAudience,
-        durationWeeks: payload.durationWeeks,
-        category: payload.category,
-        learnerLevel: payload.learnerLevel,
-        requiresApiKey: payload.requiresApiKey,
-        courseObjectives: payload.courseObjectives,
-        submissionMode: payload.submissionMode,
-        moduleCount: payload.moduleCount,
-        priceHigh: payload.priceHigh,
-        priceLow: payload.priceLow,
-        discountPercent: payload.discountPercent,
-        apiKeyEncrypted: payload.apiKeyEncrypted,
-        apiKeyHint: payload.apiKeyHint,
-        apiKeyProvider: payload.apiKeyProvider,
-        // Since Prisma deals with JS objects mapped to JSON, we pass the parsed arrays directly
-        uploadedDocuments: payload.uploadedDocuments,
-        videoLinks: payload.videoLinks,
-        structuredCurriculum: payload.structuredCurriculum,
-        status: payload.status,
-        programType: payload.programType,
+    const submission = await prisma.$transaction(async (tx) => {
+      // 1. Create the submission record
+      const sub = await tx.courseSubmission.create({
+        data: {
+          tutorId: tutor.tutorId,
+          courseName: payload.courseName,
+          description: payload.description,
+          targetAudience: payload.targetAudience,
+          durationWeeks: payload.durationWeeks,
+          category: payload.category,
+          learnerLevel: payload.learnerLevel,
+          requiresApiKey: payload.requiresApiKey,
+          courseObjectives: payload.courseObjectives,
+          submissionMode: payload.submissionMode,
+          moduleCount: payload.moduleCount,
+          priceHigh: payload.priceHigh,
+          priceLow: payload.priceLow,
+          discountPercent: payload.discountPercent,
+          apiKeyEncrypted: payload.apiKeyEncrypted,
+          apiKeyHint: payload.apiKeyHint,
+          apiKeyProvider: payload.apiKeyProvider,
+          uploadedDocuments: payload.uploadedDocuments,
+          videoLinks: payload.videoLinks,
+          structuredCurriculum: payload.structuredCurriculum,
+          status: payload.status,
+          programType: payload.programType,
+        }
+      });
+
+      console.log(`[TRACE] Course creation transaction started for submission: ${sub.submissionId}`);
+      console.trace("[TRACE-STACK] Course creation origin");
+
+      // 2. Create the live course shell in the courses table
+      const baseSlug = slugify(payload.courseName);
+      const slug = await ensureUniqueSlug(baseSlug, tx);
+
+      await tx.course.upsert({
+        where: { courseId: sub.submissionId },
+        update: {
+          courseName: payload.courseName,
+          description: payload.description ?? "",
+          category: payload.category,
+          level: payload.learnerLevel || "Beginner",
+          updatedAt: new Date(),
+        },
+        create: {
+          courseId: sub.submissionId,
+          courseName: payload.courseName,
+          description: payload.description ?? "",
+          slug,
+          category: payload.category,
+          level: payload.learnerLevel || "Beginner",
+        },
+      });
+
+      // 3. Link the tutor as owner of this course
+      const existingLink = await tx.courseTutor.findFirst({
+        where: { courseId: sub.submissionId, tutorId: tutor.tutorId },
+      });
+
+      if (!existingLink) {
+        await tx.courseTutor.create({
+          data: {
+            courseId: sub.submissionId,
+            tutorId: tutor.tutorId,
+            role: "owner",
+            isActive: true,
+          },
+        });
       }
+
+      return sub;
     });
 
     res.status(201).json({
