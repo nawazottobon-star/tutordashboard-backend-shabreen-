@@ -151,6 +151,8 @@ adminRouter.put(
       await prisma.$transaction(async (tx) => {
         const existingCourse = await tx.course.findUnique({ where: { courseId: submissionId } });
         if (!existingCourse) {
+          console.log(`[TRACE] Course creation (DRAFT) triggered via admin route for: ${submissionId}`);
+          console.trace("[TRACE-STACK] Admin Draft Creation Origin");
           await tx.course.create({
             data: {
               courseId: submissionId,
@@ -314,6 +316,8 @@ adminRouter.post(
       await prisma.$transaction(async (tx) => {
         const existingCourse = await tx.course.findUnique({ where: { courseId: submissionId } });
         if (!existingCourse) {
+          console.log(`[TRACE] Course creation (PUBLISH) triggered via admin route for: ${submissionId}`);
+          console.trace("[TRACE-STACK] Admin Publish Creation Origin");
           const baseSlug = slugify(submission.courseName ?? "");
           const slug = await ensureUniqueSlug(baseSlug);
           await tx.course.create({
